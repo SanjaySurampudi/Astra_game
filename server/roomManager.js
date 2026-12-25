@@ -121,6 +121,7 @@ function tick(r){
     if(r.frame%HZ===0 && (zoneAt(r.time)===0||Math.hypot(p.x,p.z)>zoneAt(r.time)))
       hurt(r,p,5+Math.floor(r.time/45)*3)
     if(p.hp&&p.input.fire&&r.phase==='playing')fire(r,p)
+    p.input.trigger=false
   }
   if(r.phase==='playing')r.channel.volatile.emit('state',snapshot(r))
 }
@@ -161,7 +162,9 @@ export function manageRooms(io){
     })
     socket.on('input',u=>{
       if(room?.phase!=='playing'||!player.hp||!u||typeof u!=='object')return
-      for(const key of ['jump','heal','wall'])u[key]=!!(u[key]||player.input[key])
+      for(const key of ['jump','heal','wall','trigger'])u[key]=!!(u[key]||player.input[key])
+      if(u.trigger)u.fire=true
+      if(u.slot===undefined)u.slot=player.input.slot
       player.input=u
     })
     function leave(){

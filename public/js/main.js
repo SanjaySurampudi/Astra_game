@@ -1,0 +1,177 @@
+import * as T from 'three'
+import {HZ} from './config.js'
+import {arena} from './arena.js'
+import {soldier,shoulderCamera} from './character.js'
+import {controls,tracers,labels} from './weapons.js'
+import {gameAudio} from './audio.js'
+import {connect,profile} from './network.js'
+import {$,modal,historyPanel,feed,damage,hud,results,vista} from './ui.js'
+
+const canvas=$('game'),renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true})
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1,.055,500)
+const lobby=new T.Scene(),portrait=new T.PerspectiveCamera(33,1,.05,50)
+const hero=soldier(lobby),light=new T.DirectionalLight(0xffdfbd,3),rim=new T.DirectionalLight(0xff8733,5)
+light.position.set(-3,5,4);rim.position.set(3,2,-3)
+lobby.add(light,rim,new T.HemisphereLight(0xd0f3ff,0x9381bc,1.8))
+portrait.position.set(0,1.1,3.32)
+function resize(){
+  vista()
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.35,Math.sqrt(2400000/(innerWidth*innerHeight))))
+  renderer.setSize(innerWidth,innerHeight,false)
+  camera.aspect=portrait.aspect=innerWidth/innerHeight
+  portrait.setViewOffset(innerWidth,innerHeight,-innerWidth*.245,0,innerWidth,innerHeight)
+  camera.updateProjectionMatrix()
+}
+resize()
+window.addEventListener('resize',resize)
+const sound=gameAudio(),units=new Map(),follow=shoulderCamera(camera)
+let socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
+const active=()=>!!me?.hp&&!ended
+const input=controls(canvas,active)
+function message(text){$('message').textContent=text}
+function notice(text){
+  clearTimeout(noticeTimer)
+  $('notice').textContent=text
+  noticeTimer=setTimeout(()=>$('notice').textContent='',1700)
+}
+function reset(error=''){
+  socket?.removeAllListeners().disconnect()
+  socket=null
+  document.exitPointerLock?.()
+  for(const {unit} of units.values())unit.dispose()
+  units.clear()
+  map?.dispose();effects?.dispose()
+  map=effects=state=me=null
+  ended=false
+  for(const key of ['waiting','hud','result'])$(key).hidden=true
+  $('entry').hidden=$('home').hidden=false
+  $('create').disabled=$('join').disabled=false
+  $('feed').replaceChildren()
+  message(error)
+}
+function sync(s){
+  state=s
+  me=s.players.find(p=>p.id===socket.id)
+  map.sync(s)
+  hud(s,me)
+}
+function distance(id){
+  const p=state.players.find(q=>q.id===id)
+  return Math.hypot(p.x-me.x,p.z-me.z)
+}
+const handlers={
+  connect_error:e=>reset(e.message),
+  disconnect:()=>{if(!ended)reset('Connection lost. Join again.')},
+  problem:error=>{if($('waiting').hidden)reset(error);else message(error)},
+  lobby(data){
+    code=data.code
+    $('entry').hidden=true
+    $('waiting').hidden=false
+    $('pin').textContent=code
+    $('roster').textContent=data.players.map((p,i)=>p.username+(i?'':' (host)')).join(' • ')
+    $('start').disabled=data.players[0].id!==socket.id||data.players.length<2
+    message(data.players.length<2?'Share your room link with a friend.':$('start').disabled?'Waiting for the host…':'')
+  },
+  begin(s){
+    $('modal').close()
+    $('home').hidden=true
+    $('hud').hidden=false
+    map=arena(scene);effects=tracers(scene)
+    for(const p of s.players)units.set(p.id,{unit:soldier(scene),pose:{...p}})
+    sync(s);input.reset(me.yaw)
+    notice('Last player standing wins')
+  },
+  state:s=>{if(!ended)sync(s)},
+  shot(e){units.get(e.id).unit.shoot();effects.add(e);sound.shot(e.slot,distance(e.id))},
+  wall:e=>sound.wall(distance(e.id)),
+  hit(e){
+    if(e.from===me.id){
+      sound.hit(e.head)
+      const p=units.get(e.id).pose
+      damage(new T.Vector3(p.x,p.y+1.9,p.z).project(camera),e.damage,e.head)
+    }
+    if(e.id===me.id)$('hud').animate([{boxShadow:'inset 0 0 90px #ff3022aa'},{boxShadow:'none'}],260)
+  },
+  pickup:e=>{if(e.id===me.id)notice('+ '+labels[e.type])},
+  kill:e=>{
+    feed((e.killer||e.cause)+'  ×  '+e.victim)
+    if(e.victim===me.username)document.exitPointerLock()
+  },
+  end(e){
+    ended=true;sync(e.state)
+    document.exitPointerLock()
+    $('hud').hidden=true
+    results(me,e.winner,e.results)
+  },
+  saved:ok=>$('saved').textContent=ok?'Match recorded':'Could not save results'
+}
+async function enter(create){
+  if(!$('name').reportValidity())return
+  const pin=$('code').value
+  if(!create&&!/^\d{4}$/.test(pin))return message('Enter a four-digit code or create a room.')
+  sound.unlock()
+  $('create').disabled=$('join').disabled=true
+  message('Connecting…')
+  try{
+    const username=$('name').value.trim()
+    const {token}=await profile(username)
+    localStorage.setItem('astraName',username)
+    socket=connect(token,create?null:pin,handlers)
+  }catch(e){reset(e.message)}
+}
+$('name').value=localStorage.getItem('astraName')||''
+const invite=new URLSearchParams(location.search).get('room')
+if(/^\d{4}$/.test(invite))$('code').value=invite
+$('entry').onsubmit=e=>{e.preventDefault();enter(false)}
+$('create').onclick=()=>enter(true)
+$('start').onclick=()=>socket.emit('start')
+$('leave').onclick=$('back').onclick=()=>reset()
+$('copy').onclick=async()=>{
+  const link=location.origin+'/?room='+code
+  try{await navigator.clipboard.writeText(link);message('Room link copied')}catch{message(link)}
+}
+$('sound').onclick=()=>{
+  sound.unlock();muted=!muted;sound.mute(muted)
+  $('waves').setAttribute('opacity',muted?0:1)
+}
+$('history').onclick=async()=>{
+  if(!$('name').value.trim())return modal('History','Enter your player name in the lobby to view your matches.')
+  try{historyPanel(await profile($('name').value))}catch(e){message(e.message)}
+}
+$('close').onclick=()=>$('modal').close()
+$('keys').onclick=()=>modal('Controls','Click the game to capture your mouse. Esc releases it.\n\nWASD   Move     Shift   Sprint\nSpace   Jump     C   Toggle crouch\nLeft click   Fire     Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal     G   Deploy Gloo Wall\n\nWalk over pickups to collect them. Stay inside the blue circle.')
+$('connection').textContent='Online  /  '+(window.io?'Private rooms':'Offline')
+message('')
+setInterval(()=>{if(active())socket.volatile.emit('input',input.read())},1000/HZ)
+
+let last=performance.now()
+function frame(now){
+  requestAnimationFrame(frame)
+  const dt=Math.min(.09,(now-last)/1000)
+  last=now
+  if(!state){
+    hero.update({x:0,y:0,z:0,hp:100,yaw:Math.PI+.53+.065*Math.sin(now*.0005),pitch:-.35,slot:0},dt)
+    renderer.render(lobby,portrait)
+    return
+  }
+  const view=input.view()
+  for(const p of state.players){
+    const {pose,unit}=units.get(p.id)
+    const {x,y,z,yaw}=pose
+    Object.assign(pose,p)
+    const rate=p===me?32:17
+    pose.x=T.MathUtils.damp(x,p.x,rate,dt)
+    pose.y=T.MathUtils.damp(y,p.y,rate,dt)
+    pose.z=T.MathUtils.damp(z,p.z,rate,dt)
+    pose.yaw=yaw+Math.atan2(Math.sin(p.yaw-yaw),Math.cos(p.yaw-yaw))*(1-Math.exp(-rate*dt))
+    if(p===me)Object.assign(pose,view)
+    unit.update(pose,dt)
+  }
+  const local=units.get(me.id)
+  local.unit.root.visible=follow(local.pose,view,state.walls,dt,state.players)
+  effects.update(dt)
+  map.update(state.time,state.radius)
+  if(!ended)sound.update(me,state.radius,state.time)
+  renderer.render(scene,camera)
+}
+requestAnimationFrame(frame)

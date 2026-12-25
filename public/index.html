@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Astra Island • Battle Royale</title>
+<link rel="stylesheet" href="/css/styles.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+<script src="/socket.io/socket.io.js"></script>
+</head>
+<body>
+<canvas id="vista"></canvas><canvas id="game"></canvas>
+<main id="home">
+<header><b class="brand"><svg width="38" height="34" viewBox="0 0 40 34"><path fill="#ffb327" d="M0 32 19 1h6L12 26h9l-4 6zm22-12 5-10 13 22H29z"/></svg> ASTRA</b>
+<nav><button id="sound" aria-label="Toggle sound"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M3 9h4l5-5v16l-5-5H3z"/><path id="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
+<button id="history"><span>↺</span> History</button></nav></header>
+<section id="panel">
+<div class="tag">BATTLE ROYALE</div>
+<h1>ASTRA<br><em>ISLAND</em></h1>
+<form id="entry">
+<label for="name">Player name</label><input id="name" required maxlength="32" placeholder="Enter your name" autocomplete="nickname">
+<label for="code">Room passcode</label><input id="code" maxlength="4" inputmode="numeric" placeholder="4-digit code" pattern="[0-9]{4}" autocomplete="off">
+<div class="row"><button class="gold" id="join">Join room <strong>→</strong></button><button type="button" id="create">＋ Create room</button></div>
+</form>
+<div id="waiting" hidden><label>Room passcode</label><div class="row"><b id="pin"></b><button id="copy">Copy link</button></div><p id="roster"></p><div class="row"><button class="gold" id="start">Start match</button><button id="leave">Leave</button></div></div>
+<div role="status" id="message">Loading island…</div>
+</section>
+<footer><i></i> <span id="connection">Connecting</span><button id="keys">⌨ &nbsp; Controls</button></footer>
+</main>
+<dialog id="modal"><button id="close" aria-label="Close">×</button><h2 id="heading"></h2><div id="details"></div></dialog>
+<div id="hud" hidden>
+<canvas id="map" width="320" height="320"></canvas><div id="zone"></div>
+<div id="counts"></div><div id="feed"></div><div id="cross"></div><div id="notice"></div>
+<div id="health"><b id="hp"></b><progress max="100" id="bar"></progress></div>
+<div id="gear"></div><div id="prompt"></div></div>
+<section id="result" hidden><h2 id="title"></h2><p id="score"></p><p id="saved"></p><button class="gold" id="back">Return to lobby</button></section>
+<script type="module" src="/js/main.js"></script>
+</body></html>

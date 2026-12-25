@@ -63,7 +63,7 @@ export function controls(canvas,active){
   listen(canvas,'mousedown',e=>{
     if(!active())return
     if(document.pointerLockElement!==canvas){canvas.requestPointerLock();return}
-    if(e.button===0)fire=true
+    if(e.button===0){fire=true;actions.trigger=true}
     if(e.button===2)aim=true
   })
   listen(window,'mouseup',e=>{
@@ -90,7 +90,7 @@ export function controls(canvas,active){
     reset(angle){clear();yaw=angle;pitch=0},
     view(){return {yaw,pitch,aim}},
     read(){
-      const packet={yaw,pitch,aim,fire,crouch,slot,...actions,
+      const packet={yaw,pitch,aim,fire:fire||!!actions.trigger,crouch,slot,...actions,
         sprint:held.has('ShiftLeft')||held.has('ShiftRight'),
         right:held.has('KeyD')-held.has('KeyA'),forward:held.has('KeyW')-held.has('KeyS')}
       for(const key in actions)delete actions[key]

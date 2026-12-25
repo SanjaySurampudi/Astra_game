@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { model,part } from './weapons.js'
-import { terrain,ray } from './config.js'
+import { terrain,ray,box } from './config.js'
 
 const cloth=0x263148, armor=0x40556a, black=0x111b2a, trim=0xff8734, glass=0x5af4ff
 const down=new T.Vector3(0,-1,0)
@@ -86,7 +86,7 @@ export function soldier(scene){
 export function shoulderCamera(camera){
   const eye=new T.Vector3(),offset=new T.Vector3(),forward=new T.Vector3(),target=new T.Vector3()
   let zoom=0
-  return (p,view,walls,dt)=>{
+  return (p,view,walls,dt,players=[])=>{
     zoom=T.MathUtils.damp(zoom,view.aim?1:0,18,dt)
     const {yaw,pitch}=view
     const c=Math.cos(yaw),s=Math.sin(yaw)
@@ -101,6 +101,11 @@ export function shoulderCamera(camera){
     }
     terrain.forEach(clip)
     for(const wall of walls)wall.parts.forEach(clip)
+    for(const q of players)if(q.id!==p.id&&q.hp){
+      const h=q.crouch?.88:1.41
+      focus=Math.min(focus,ray(eye,forward,box(q.x,q.z,.75,.65,h,'body',q.y)),
+        ray(eye,forward,box(q.x,q.z,.48,.48,.46,'head',q.y+h)))
+    }
     camera.position.copy(eye).addScaledVector(offset,Math.max(0,dist))
     camera.position.y=Math.max(.16,camera.position.y)
     camera.lookAt(target.copy(eye).addScaledVector(forward,Math.max(.2,focus)))
