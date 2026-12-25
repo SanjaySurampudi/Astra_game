@@ -1,8 +1,8 @@
 import * as T from 'three'
 import { model,part } from './weapons.js'
-import { terrain,ray,box } from './config.js'
+import { terrain,ray,eyePoint,hitDistances } from './config.js'
 
-const cloth=0x494b39, armor=0x65634e, black=0x202321, trim=0xc47134, glass=0x293d41
+const cloth=0x777965, armor=0x948b76, black=0x202321, trim=0xc47134, glass=0x293d41
 const down=new T.Vector3(0,-1,0)
 function joint(parent,x=0,y=0,z=0){
   const node=new T.Group()
@@ -21,18 +21,22 @@ export function soldier(scene){
   part(chest,'vest',[
     [cloth,.46,.55,.29,0,.27],[armor,.52,.32,.36,0,.36],
     [black,.47,.1,.34,0,.07],[trim,.11,.09,.36,0,.07],
-    [black,.39,.44,.17,0,.32,.23],[armor,.33,.28,.11,0,.31,.31],
+    [black,.36,.43,.18,0,.32,.23],[armor,.33,.32,.11,0,.31,.31],
     [trim,.045,.105,.025,.09,.36,.377],[black,.02,.31,.02,-.165,.57,.25],
     ...[.18,.23,.28,.33].map(h=>[cloth,.3,.028,.02,0,h,.376]),
     ...[-1,1].flatMap(s=>[[black,.045,.37,.03,s*.106,.3,.383],[armor,.11,.21,.12,s*.22,.2,.2]]),
     ...[-1,1].flatMap(s=>[[black,.07,.38,.4,s*.16,.35],[armor,.13,.14,.1,s*.11,.2,-.2]])
   ])
   const head=part(chest,'helmet',[
-    [black,.34,.32,.34,0,.16],[armor,.42,.19,.42,0,.31],
-    [cloth,.34,.108,.35,0,.365],[black,.39,.13,.42,0,.2,-.026],
+    [black,.295,.31,.315,0,.16],[armor,.35,.245,.376,0,.29],
+    [cloth,.31,.108,.32,0,.365],[black,.338,.116,.36,0,.2,-.026],
     [glass,.32,.069,.025,0,.21,-.242],[black,.093,.11,.055,0,.33,-.212],[cloth,.22,.065,.04,0,.29,.212],
-    ...[-1,1].map(s=>[armor,.062,.16,.14,s*.2,.17])
+    ...[-1,1].map(s=>[armor,.062,.16,.14,s*.173,.17])
   ],0,.55)
+  part(head,'rails',[
+    [black,.135,.055,.025,0,.29,.204],[armor,.087,.036,.028,0,.29,.22],
+    ...[-1,1].flatMap(s=>[[black,.03,.04,.23,s*.182,.27],[cloth,.04,.08,.115,s*.198,.17],[black,.025,.06,.035,s*.103,.37,.135]])
+  ])
   const limbs=[-1,1].map(side=>{
     const thigh=part(hips,'thigh',[[cloth,.206,.407,.21,0,-.2],[black,.22,.065,.22,0,-.24]],side*.128)
     const shin=part(thigh,'shin',[[cloth,.177,.38,.176,0,-.18],[armor,.19,.15,.11,0,-.045,-.09],
@@ -47,7 +51,7 @@ export function soldier(scene){
   root.add(shade)
   const grip=joint(chest), weapons=[0,1,2].map(i=>model(grip,i))
   const hand=new T.Vector3(),elbow=new T.Vector3(),dir=new T.Vector3()
-  let stride=0,clock=0,run=0,duck=0,ads=0,air=0,death=0,kick=0
+  let stride=0,clock=0,run=0,duck=0,ads=0,air=0,death=0,kick=0,lean=0,land=0,lastY=0
   const damp=T.MathUtils.damp
   function update(p,dt){
     const alive=p.hp>0
@@ -61,26 +65,40 @@ export function soldier(scene){
     ads=damp(ads,p.aim?1:0,16,dt)
     death=alive?0:Math.min(1,death+dt*1.7)
     kick=damp(kick,0,19,dt)
-    stride+=dt*(p.sprint?14:10)*run
+    const low=p.flat||0, upright=1-low
+    const speed=Math.hypot(p.vx||0,p.vz||0)
+    const strafe=((p.vx||0)*Math.cos(p.yaw)+(p.vz||0)*Math.sin(p.yaw))/Math.max(1,speed)
+    const forward=((p.vx||0)*Math.sin(p.yaw)-(p.vz||0)*Math.cos(p.yaw))/Math.max(1,speed)
+    lean=damp(lean,strafe,10,dt)
+    if(lastY>0&&!p.y)land=1
+    lastY=p.y
+    land=damp(land,0,10,dt)
+    stride+=dt*(low?4.8:6+speed*1.12)*run
     const swing=Math.sin(stride)*run*(1-air)
     const fall=T.MathUtils.smoothstep(death,0,1)
-    hips.position.y=.85-.51*duck+.012*Math.sin(clock*3)+.035*Math.abs(swing)-fall*(.62-.51*duck)
-    hips.rotation.z=fall*1.54
-    chest.rotation.x=-.12*run-.1*duck
-    head.rotation.x=p.pitch*.6
-    grip.position.set(.19-.065*ads,.35+.13*ads-.09*run+.03*swing,-.32+.08*kick+.07*swing)
-    grip.rotation.set(p.pitch-chest.rotation.x+.14*kick-.17*run*(1-ads),.32*run*(1-ads),-.08)
+    const breath=.009*Math.sin(clock*2.5)
+    hips.position.y=T.MathUtils.lerp(.84-.48*duck-.105*land+.03*Math.abs(swing),.216,low)+breath-fall*(.6-.48*duck)*upright
+    hips.position.x=.026*swing
+    hips.rotation.set(-low*1.41,.09*swing,fall*1.54-.055*lean-.03*swing)
+    shade.scale.y=.69+low*1.3
+    chest.rotation.set(-.15*run*upright-.12*duck+.05*low-.14*land,-.16*swing*(1-ads),-.045*lean)
+    head.rotation.x=p.pitch*.56+low*1.26-chest.rotation.x*.55
+    grip.position.set(.19-.065*ads,.35+.13*ads-.09*run+.03*swing+low*.19,-.32+.08*kick+.07*swing+low*.52)
+    grip.rotation.set(p.pitch-chest.rotation.x+low*1.41+.14*kick-.17*run*upright*(1-ads),.27*run*(1-ads)*upright,-.08)
     weapons.forEach((w,i)=>w.visible=i===p.slot)
     for(const {side,thigh,shin,upper,lower,shoulder} of limbs){
       const step=swing*side
-      thigh.rotation.x=step*(p.sprint?.93:.55)*(1-.55*duck)+1.16*duck+air*(side===1?1:.32)+fall*.45
-      shin.rotation.x=-2.27*duck-.84*air-Math.max(0,-step)*.84-.85*fall
+      const lift=Math.max(0,Math.cos(stride)*side)*run*(1-air)
+      const flex=.11+lift*(p.sprint?1.1:.65)+.5*land
+      thigh.rotation.x=upright*(step*forward*(p.sprint?.86:.57)*(1-.55*duck)+1.14*duck+flex*.47+air*(side===1?1:.32))+low*(.17+.22*lift)+fall*.45
+      thigh.rotation.z=side*(.045+low*(.2+.24*lift))+step*lean*.51
+      shin.rotation.x=-2.18*duck-.84*air-flex*upright-low*(.22+.56*lift)-.85*fall
       // Solve elbow position in chest space with the wrist fixed to the grip.
       hand.set(0,-.075,side===1?0:-.265).applyQuaternion(grip.quaternion).add(grip.position)
       dir.subVectors(hand,shoulder)
       const bend=Math.sqrt(Math.max(.004,.34**2-dir.lengthSq()/4))
       dir.normalize()
-      elbow.set(.48*side,-1,.18)
+      elbow.set(side*(.48+.65*low),-1+.76*low,.18+.3*low*step)
       elbow.addScaledVector(dir,-elbow.dot(dir)).normalize().multiplyScalar(bend)
       elbow.addScaledVector(shoulder,.5).addScaledVector(hand,.5)
       segment(upper,shoulder,elbow,dir)
@@ -97,9 +115,9 @@ export function shoulderCamera(camera){
     zoom=T.MathUtils.damp(zoom,view.aim?1:0,18,dt)
     const {yaw,pitch}=view
     const c=Math.cos(yaw),s=Math.sin(yaw)
-    eye.set(p.x,p.y+(p.crouch?1.09:1.62),p.z)
+    eye.copy(eyePoint(p))
     forward.set(s*Math.cos(pitch),Math.sin(pitch),-c*Math.cos(pitch))
-    offset.set(c,.65-zoom*.47,s).multiplyScalar(.82-.36*zoom).addScaledVector(forward,-3.45+2.42*zoom)
+    offset.set(c,.65-zoom*.47+(p.flat||0)*.48,s).multiplyScalar(.82-.36*zoom).addScaledVector(forward,-3.45+2.42*zoom-(p.flat||0)*.83*(1-zoom))
     let dist=offset.length(),focus=160
     offset.normalize()
     function clip(b){
@@ -109,9 +127,7 @@ export function shoulderCamera(camera){
     terrain.forEach(clip)
     for(const wall of walls)wall.parts.forEach(clip)
     for(const q of players)if(q.id!==p.id&&q.hp){
-      const h=q.crouch?.88:1.41
-      focus=Math.min(focus,ray(eye,forward,box(q.x,q.z,.75,.65,h,'body',q.y)),
-        ray(eye,forward,box(q.x,q.z,.48,.48,.46,'head',q.y+h)))
+      focus=Math.min(focus,...hitDistances(q,eye,forward))
     }
     camera.position.copy(eye).addScaledVector(offset,Math.max(0,dist))
     camera.position.y=Math.max(.16,camera.position.y)

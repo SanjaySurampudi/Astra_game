@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {terrain,drops} from './config.js'
-import {model,colors} from './weapons.js'
+import {model,colors,surfaces,imageSource} from './weapons.js'
 
 // Bake soil, worn paths and tree shadows once. No shadow maps or full-screen effects.
 function landscape(world){
@@ -54,66 +54,57 @@ function landscape(world){
   const floor=new T.Mesh(new T.CircleGeometry(102,96),new T.MeshLambertMaterial({map:texture}))
   floor.rotation.x=-Math.PI/2
   world.add(floor)
-  const soil=document.createElement('canvas')
-  soil.width=soil.height=512
-  const grain=soil.getContext('2d')
-  grain.fillStyle='#bcb9ad';grain.fillRect(0,0,512,512)
-  for(let i=0;i<34000;i++){
-    grain.fillStyle=['#524c3f99','#ffffebcc','#25292288','#a4a06f99'][i%4]
-    grain.fillRect(rand()*512,rand()*512,1+rand()*3,1+rand()*2)
-  }
-  const detail=new T.CanvasTexture(soil)
-  detail.wrapS=detail.wrapT=T.RepeatWrapping
-  detail.repeat.set(42,42)
-  detail.anisotropy=4
+  const detail=surfaces[0]
   floor.material.onBeforeCompile=shader=>{
     shader.uniforms.soil={value:detail}
     shader.fragmentShader='uniform sampler2D soil;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
       #include <map_fragment>
-      diffuseColor.rgb *= 0.33 + 1.12 * texture2D(soil,vMapUv*42.).rgb;
+      vec3 grass=texture2D(soil,vMapUv*52.).rgb;
+      vec3 blades=texture2D(soil,vMapUv.yx*91.).rgb;
+      float trail=smoothstep(.02,.09,diffuseColor.r-diffuseColor.g);
+      vec3 turf=pow(mix(grass,blades,.22),vec3(1.85))*vec3(.85,1.,.76);
+      diffuseColor.rgb=mix(turf*(.25+diffuseColor.g*5.4),diffuseColor.rgb*(.52+grass.r),trail);
     `)
   }
-  const sky=document.createElement('canvas')
-  sky.width=8;sky.height=256
-  const c=sky.getContext('2d'),gradient=c.createLinearGradient(0,0,0,256)
-  for(const [t,color] of [[0,'#1d374d'],[.32,'#68859a'],[.46,'#d0c4b0'],[.5,'#f2c394'],[1,'#75848d']])gradient.addColorStop(t,color)
-  c.fillStyle=gradient;c.fillRect(0,0,8,256)
-  const heavens=new T.CanvasTexture(sky)
+  const heavens=new T.TextureLoader().load(imageSource('horizon'))
   heavens.colorSpace=T.SRGBColorSpace
   const dome=new T.Mesh(new T.SphereGeometry(340,48,28),new T.MeshBasicMaterial({map:heavens,side:T.BackSide,fog:false,depthWrite:false}))
+  dome.rotation.y=1.85
+  dome.scale.y=.85
   world.add(dome)
-  return ()=>{detail.dispose();for(const mesh of [floor,dome]){mesh.geometry.dispose();mesh.material.map.dispose();mesh.material.dispose()}}
+  return ()=>{for(const mesh of [floor,dome]){mesh.geometry.dispose();mesh.material.map.dispose();mesh.material.dispose()}}
 }
 export function arena(scene){
   scene.background=new T.Color(0x91d6fa)
-  scene.fog=new T.FogExp2(0xc6bfaf,.009)
+  scene.fog=new T.FogExp2(0xd1bca4,.010)
   const world=new T.Group()
   scene.add(world)
-  const sun=new T.DirectionalLight(0xffdfad,2.6)
-  sun.position.set(-40,65,24)
-  world.add(sun,new T.HemisphereLight(0xdfeaff,0xa29a80,1.32))
+  const sun=new T.DirectionalLight(0xffd59a,3.1)
+  sun.position.set(-65,39,26)
+  world.add(sun,new T.HemisphereLight(0xe2eeff,0xb59e88,1.62))
   const solid=new T.MeshLambertMaterial({flatShading:true})
+  const masonry=new T.MeshLambertMaterial({map:surfaces[1]})
+  const bark=new T.MeshLambertMaterial({map:surfaces[2]})
+  const concrete=new T.BoxGeometry()
   const cube=new T.BoxGeometry(), stone=new T.DodecahedronGeometry(.55),
     pine=new T.ConeGeometry(.5,1,7),disc=new T.CylinderGeometry(.5,.5,1,80)
   const trunk=new T.CylinderGeometry(.34,.5,1,9)
   const crown=new T.PlaneGeometry(1,1)
-  const leaves=document.createElement('canvas')
-  leaves.width=leaves.height=256
-  const ink=leaves.getContext('2d')
-  let seed=31
-  const roll=()=>((seed=seed*16807%2147483647)/2147483647)
-  for(let j=0;j<128;j++){
-    const a=roll()*6.283,r=Math.sqrt(roll())*101,cx=128+Math.cos(a)*r,cy=128+Math.sin(a)*r
-    for(let i=0;i<90;i++){
-      const angle=roll()*6.283,d=roll()*27
-      const tint=64+Math.floor(roll()*116+(256-cy)*.28)
-      ink.fillStyle='rgb('+tint+','+tint+','+tint+')'
-      ink.beginPath()
-      ink.ellipse(cx+Math.cos(angle)*d,cy+Math.sin(angle)*d,2+roll()*5,1+roll()*2,angle,0,6.284)
-      ink.fill()
-    }
+  const canopy=new T.TextureLoader().load(imageSource('canopy'))
+  canopy.colorSpace=T.SRGBColorSpace
+  const foliage=new T.MeshBasicMaterial({map:canopy,alphaTest:.47,side:T.DoubleSide})
+  // Hide the narrow edge of each crossed foliage plane as it turns away.
+  foliage.onBeforeCompile=shader=>{
+    shader.vertexShader='varying float facing;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      vec3 axis=normalize(mat3(modelViewMatrix)*mat3(instanceMatrix)*normal);
+      facing=abs(dot(axis,normalize(mvPosition.xyz)));
+    `)
+    shader.fragmentShader='varying float facing;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
+      diffuseColor.a*=smoothstep(.18,.55,facing);
+      #include <alphatest_fragment>
+    `)
   }
-  const foliage=new T.MeshLambertMaterial({map:new T.CanvasTexture(leaves),alphaTest:.42,side:T.DoubleSide})
   const groups=new Map(), dummy=new T.Object3D()
   function put(geo,tint,x,y,z,w,h,d,angle=0){
     dummy.position.set(x,y,z)
@@ -126,9 +117,9 @@ export function arena(scene){
   put(disc,0x365663,0,-1.22,0,950,1,950)
   put(disc,0xb99f73,0,-.61,0,218,1,218)
   const clearLand=landscape(world)
-  for(let i=0;i<36;i++){
+  for(let i=0;i<15;i++){
     const a=i*2.4,r=190+i%6*11
-    put(stone,0x475864,r*Math.cos(a),-15,r*Math.sin(a),110,70+i%7*12,86,a)
+    put(stone,0x475864,r*Math.cos(a),-15,r*Math.sin(a),90,40+i%7*7,72,a)
   }
   const blade=new T.ConeGeometry(.5,1,3)
   for(let i=0;i<2600;i++){
@@ -137,14 +128,21 @@ export function arena(scene){
     for(let j=0;j<5;j++)put(blade,[0x52552f,0x797440,0x949053][i%3],x+.18*Math.sin(j*8),.11,z+.21*Math.cos(j*8),.065,.26+j*.055,.09,a+j)
   }
   const navy=0x343837,gold=0xc67c35
-  const palette={house:0xb2ab94,roof:0x42473e,crate:0x795f42,tree:0x524333,rock:0x706f67,post:navy,tower:gold}
+  const palette={house:0xe6dfca,roof:0x42473e,crate:0x795f42,tree:0x978469,rock:0x706f67,post:navy,tower:gold}
   for(const {kind,x,z,w,d,h,y} of terrain){
-    put(kind==='rock'?stone:kind==='tree'?trunk:cube,palette[kind],x,y+h/2,z,w,h,d)
+    put(kind==='rock'?stone:kind==='tree'?trunk:kind==='house'?concrete:cube,palette[kind],x,y+h/2,z,w,h,d)
     if(kind==='house'){
-      put(cube,0x666955,x,.52,z,w+.04,1,d+.04)
+      put(concrete,0x666955,x,.52,z,w+.04,1,d+.04)
       put(cube,navy,x,3.74,z,w+.08,.32,d+.08)
     }
     if(kind==='roof'){
+      for(const sign of [-1,1]){
+        const a=x+sign*3.19
+        put(cube,0x242d33,a,2.12,z+4.19,1.72,1.23,.075)
+        for(let k=0;k<6;k++)put(cube,0x515a53,a,1.65+k*.185,z+4.25,1.78,.12,.1)
+        put(cube,navy,a,2.8,z+4.27,2,.1,.38)
+        for(let i=0;i<9;i++)put(cube,navy,x+sign*4.96,1.9,z+i-4,.17,3.8,.07)
+      }
       put(cube,navy,x,3.5,z+4,3.1,1,.36)
       put(cube,gold,x,3.36,z+4.2,2.25,.085,.07)
       for(const s of [-1,1])put(cube,navy,x+s*4.86,2,z+4,.37,4,.42)
@@ -157,14 +155,11 @@ export function arena(scene){
       put(cube,gold,x,h*.7,z,w+.03,.12,d+.03)
     }
     if(kind==='tree'){
-      const height=6+Math.sin(x*3)*1.45
-      for(let j=0;j<9;j++){
-        const angle=x+j*2.4,extent=j*.26
-        const cx=x+Math.cos(angle)*extent,cz=z+Math.sin(angle)*extent
-        const cy=height-j*.26+.35
-        const tint=[0x788446,0x72804c,0x596e39,0x445a33][Math.floor(j/3)]
-        for(let k=0;k<2;k++)put(crown,tint,cx,cy,cz,4.1-j*.09,3.5-j*.08,1,angle+k*1.57)
-        if(j>4)put(trunk,0x514831,x+Math.cos(angle)*extent*.48,cy-.85,z+Math.sin(angle)*extent*.48,.24,2.6,.24,-angle)
+      const height=5.4+Math.sin(x*3)*1.45
+      for(let j=0;j<3;j++){
+        const angle=x+j*Math.PI/3,width=7.2+Math.sin(z+j)*1.5
+        const bias=width*.156
+        put(crown,j===0?0xfff8e1:0xdbdfce,x+Math.cos(angle)*bias,2.8+height*.48,z-Math.sin(angle)*bias,width,height,1,angle)
       }
     }
     if(kind==='tower'){
@@ -177,12 +172,12 @@ export function arena(scene){
 
   }
   for(const [geo,items] of groups){
-    const batch=new T.InstancedMesh(geo,geo===crown?foliage:solid,items.length)
+    const batch=new T.InstancedMesh(geo,geo===crown?foliage:geo===trunk?bark:geo===concrete||geo===stone?masonry:solid,items.length)
     items.forEach(([matrix,color],i)=>{batch.setMatrixAt(i,matrix);batch.setColorAt(i,color)})
     world.add(batch)
   }
   const dome=new T.Mesh(new T.SphereGeometry(1,72,20,0,Math.PI*2,0,Math.PI/2),
-    new T.MeshBasicMaterial({color:0x38baff,transparent:true,opacity:.14,side:T.DoubleSide,depthWrite:false}))
+    new T.MeshBasicMaterial({color:0x38baff,transparent:true,opacity:.065,side:T.DoubleSide,depthWrite:false}))
   const ring=new T.Mesh(new T.CylinderGeometry(1,1,1,96,1,true),
     new T.MeshBasicMaterial({color:0x85ffff,side:T.DoubleSide,transparent:true,depthWrite:false}))
   ring.position.y=.32
@@ -237,7 +232,7 @@ export function arena(scene){
     })
   }
   function dispose(){
-    clearLand();crown.dispose();foliage.map.dispose();foliage.dispose();blade.dispose();trunk.dispose();scene.remove(world)
+    clearLand();masonry.dispose();bark.dispose();concrete.dispose();crown.dispose();foliage.map.dispose();foliage.dispose();blade.dispose();trunk.dispose();scene.remove(world)
     world.traverse(o=>{if(o.isInstancedMesh)o.dispose()})
     for(const res of [solid,cube,stone,pine,disc,ice,halo,...glow,dome.geometry,dome.material,ring.geometry,ring.material])res.dispose()
   }

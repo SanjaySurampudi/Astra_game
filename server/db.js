@@ -20,6 +20,7 @@ export async function initDB() {
       total_kills INT DEFAULT 0, booyahs INT DEFAULT 0,
       matches_played INT DEFAULT 0, created_at TIMESTAMP DEFAULT NOW()
     );
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{}'::jsonb;
     CREATE TABLE IF NOT EXISTS matches (
       id SERIAL PRIMARY KEY, user_id INT REFERENCES users(id),
       passcode VARCHAR(10), placement INT, kills INT,
@@ -43,7 +44,7 @@ export async function register(username,hash) {
     if([...local.keys()].some(n=>n.toLowerCase()===username.toLowerCase()))return null
     local.set(username, {
       user: { id:local.size+1, username, total_kills:0, booyahs:0, matches_played:0, created_at:new Date() },
-      history:[],hash
+      history:[],hash,settings:{}
     })
     return local.get(username).user.id
   }
@@ -64,13 +65,22 @@ export async function credential(username){
 
 export async function profile(id) {
   if(!pool){
-    const {user,history}=[...local.values()].find(r=>r.user.id===id)
-    return {user,history}
+    const {user,history,settings}=[...local.values()].find(r=>r.user.id===id)
+    return {user,history,settings}
   }
-  const {rows:[user]} = await pool.query('SELECT id,username,total_kills,booyahs,matches_played,created_at,auth_id IS NOT NULL AS verified FROM users JOIN credentials ON user_id=id WHERE id=$1',[id])
+  const {rows:[{settings,...user}]} = await pool.query('SELECT id,username,total_kills,booyahs,matches_played,created_at,settings,auth_id IS NOT NULL AS verified FROM users JOIN credentials ON user_id=id WHERE id=$1',[id])
   const {rows:history} = await pool.query(
     'SELECT * FROM matches WHERE user_id=$1 ORDER BY played_at DESC,id DESC LIMIT 10',[user.id])
-  return {user,history}
+  return {user,history,settings}
+}
+
+export async function saveSettings(id,patch){
+  if(!pool){
+    const row=[...local.values()].find(r=>r.user.id===id)
+    return Object.assign(row.settings,patch)
+  }
+  const {rows}=await pool.query('UPDATE users SET settings=settings || $2::jsonb WHERE id=$1 RETURNING settings',[id,JSON.stringify(patch)])
+  return rows[0].settings
 }
 
 export async function recoveryUser(email){

@@ -9,7 +9,7 @@ import { manageRooms } from './roomManager.js'
 await initDB()
 const app = express()
 if(process.env.RENDER)app.set('trust proxy',1)
-app.use(express.json({limit:'2kb'}))
+app.use(express.json({limit:'6kb'}))
 app.use('/api', routes)
 app.get('/health', (_,res)=>res.json({ok:true}))
 app.use(express.static(fileURLToPath(new URL('../public/',import.meta.url))))

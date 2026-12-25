@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto'
 import { promisify } from 'node:util'
-import { profile, register, credential, recoveryUser, verifyAddress, changePassword } from './db.js'
+import { profile, register, credential, recoveryUser, verifyAddress, changePassword, saveSettings } from './db.js'
 
 const derive=promisify(scrypt)
 const sessions=new Map(), attempts=new Map()
@@ -81,6 +81,25 @@ routes.get('/profile',async(req,res)=>{
   const session=sessionFor(bearer(req))
   if(!session)return res.status(401).json({error:'Please log in again.'})
   res.json(await profile(session.user.id))
+})
+const isRecord=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
+const inRange=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max
+function validSetting([key,value]){
+  if(['mouseLook','mouseAim','touchLook','touchAim'].includes(key))
+    return inRange(value,10,250)
+  if(!['wide','tall'].includes(key)||!isRecord(value))return false
+  return Object.entries(value).every(([name,item])=>
+    ['move','fire','aim','jump','crouch','prone','wall','heal','weapons'].includes(name)&&
+    isRecord(item)&&Object.keys(item).length===4&&inRange(item.x,0,1)&&inRange(item.y,0,1)&&
+    inRange(item.size,75,175)&&inRange(item.alpha,30,100))
+}
+routes.post('/settings',async(req,res)=>{
+  const session=sessionFor(bearer(req))
+  if(!session)return res.status(401).json({error:'Please log in again.'})
+  if(!isRecord(req.body)||!Object.entries(req.body).every(validSetting))
+    return res.status(400).json({error:'Invalid control settings.'})
+  if(limited('settings:'+session.user.id,60))return res.status(429).json({error:'Please retry in a minute.'})
+  res.json({settings:await saveSettings(session.user.id,req.body)})
 })
 routes.post('/logout',(req,res)=>{
   revoke(bearer(req))

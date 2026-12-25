@@ -13,7 +13,7 @@
 <main id="home">
 <header><b class="brand"><svg width="38" height="34" viewBox="0 0 40 34"><path fill="#ffb327" d="M0 32 19 1h6L12 26h9l-4 6zm22-12 5-10 13 22H29z"/></svg> ASTRA</b>
 <nav><button id="sound" aria-label="Toggle sound"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M3 9h4l5-5v16l-5-5H3z"/><path id="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
-<button id="history" hidden><span>↺</span> History</button></nav></header>
+<button id="tune" hidden aria-label="Sensitivity" title="Sensitivity"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg></button><button id="history" hidden><span>↺</span> History</button></nav></header>
 <section id="panel">
 <div class="tag">BATTLE ROYALE</div>
 <h1>ASTRA<br><em>ISLAND</em></h1>
@@ -35,18 +35,21 @@
 </section>
 <footer><i></i> <span id="connection">Connecting</span><button class="wideMode">Landscape</button><button class="customize">Custom HUD</button><button id="keys">Controls</button></footer>
 </main>
-<dialog id="modal"><button id="close" aria-label="Close">×</button><h2 id="heading"></h2><div class="row" id="phoneMenu" hidden><button class="wideMode">Landscape</button><button class="customize">Custom HUD</button></div><div id="details"></div></dialog>
+<dialog id="modal"><button id="close" aria-label="Close">×</button><h2 id="heading"></h2><div class="row" id="phoneMenu" hidden><button class="wideMode">Landscape</button><button class="customize">Custom HUD</button></div><button id="tuneGuide" hidden>Sensitivity</button><div id="details"></div>
+<form id="tuning" hidden>
+<div id="sliders"></div><div class="row"><button type="button" id="standard">Defaults</button><button class="gold" id="saveTune">Save</button></div>
+<p id="tuneStatus" role="status"></p></form></dialog>
 <div id="hud" hidden>
 <canvas id="map" width="320" height="320"></canvas><div id="zone"></div>
 <div id="counts"></div><div id="feed"></div><div id="cross"></div><div id="notice"></div>
 <div id="health"><b id="hp"></b><progress max="100" id="bar"></progress></div>
 <button id="guide" aria-label="Match controls">? &nbsp; Controls</button>
-<div id="hints"><kbd>WASD</kbd> Move　<kbd>Shift</kbd> Run　<kbd>Space</kbd> Jump　<kbd>C</kbd> Crouch　<kbd>?</kbd> Help</div>
+<div id="hints"><kbd>WASD</kbd> Move　<kbd>Shift</kbd> Run　<kbd>Space</kbd> Jump　<kbd>C</kbd> Crouch　<kbd>Z</kbd> Prone　<kbd>?</kbd> Help</div>
 <div id="touch">
 <div id="stick" data-action="move" aria-label="Move"><span></span></div>
 <button data-action="fire" aria-label="Fire"><svg viewBox="0 0 40 40" stroke="currentColor" fill="none" stroke-width="2"><circle cx="20" cy="20" r="13"/><path d="M20 0v13m0 14v13M0 20h13m14 0h13"/></svg>Fire</button>
 <button data-action="aim">Aim</button><button data-action="jump">Jump</button>
-<button data-action="crouch">Crouch</button>
+<button data-action="prone">Prone</button><button data-action="crouch">Crouch</button>
 <button data-action="heal">Heal <span></span></button><button data-action="wall">Wall <span></span></button>
 <div id="slots"><button data-action="0">AR</button><button data-action="1">Shotgun</button><button data-action="2">Sniper</button></div>
 </div>
@@ -55,7 +58,7 @@
 <div><b id="partName">Fire</b><span id="editTip">Drag to move</span></div>
 <label>Size <input id="scaleControl" type="range" min="75" max="175" step="5"></label>
 <label>Opacity <input id="alphaControl" type="range" min="30" max="100" step="5"></label>
-<button id="dock" aria-label="Move toolbar">⇅</button><button id="defaults">Reset</button><button id="cancelLayout">Cancel</button><button class="gold" id="saveLayout">Save</button>
+<button id="dock" aria-label="Move toolbar">⇅</button><button id="importLocal" hidden>Use device HUD</button><button id="defaults">Reset</button><button id="cancelLayout">Cancel</button><button class="gold" id="saveLayout">Save</button>
 </section>
 <section id="rotate" hidden><div><h2>Rotate your phone</h2><p>Turn sideways for a wider view. If needed, turn off rotation lock.</p>
 <button class="wideMode gold">Landscape</button><button id="stay">Keep portrait</button></div></section>

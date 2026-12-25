@@ -4,7 +4,7 @@ import {arena} from './arena.js'
 import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
 import {gameAudio} from './audio.js'
-import {connect,request,signedIn,forget} from './network.js'
+import {connect,request,signedIn,forget,setting,saveSettings,loadSettings} from './network.js'
 import {$,modal,historyPanel,feed,damage,hud,results,mobileLayout} from './ui.js'
 
 const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&innerWidth<1024
@@ -46,7 +46,7 @@ function reset(error=''){
   $('home').hidden=false
   $('entry').hidden=!signedIn()
   $('account').hidden=signedIn()
-  $('history').hidden=!signedIn()
+  $('tune').hidden=$('history').hidden=!signedIn()
   $('create').disabled=$('join').disabled=false
   $('feed').replaceChildren()
   message(error)
@@ -93,7 +93,7 @@ const handlers={
     if(e.from===me.id){
       sound.hit(e.head)
       const p=units.get(e.id).pose
-      damage(new T.Vector3(p.x,p.y+1.9,p.z).project(camera),e.damage,e.head)
+      damage(new T.Vector3(p.x,p.y+(p.prone?.78:p.crouch?1.35:1.9),p.z).project(camera),e.damage,e.head)
     }
     if(e.id===me.id)$('hud').animate([{boxShadow:'inset 0 0 90px #ff3022aa'},{boxShadow:'none'}],260)
   },
@@ -121,7 +121,7 @@ async function enter(create){
   $('create').disabled=$('join').disabled=true
   message('Connecting…')
   try{
-    await request('profile')
+    loadSettings((await request('profile')).settings)
     socket=connect(create?null:pin,handlers)
   }catch(e){reset(e.message)}
 }
@@ -152,7 +152,8 @@ function mode(next='login'){
   $('entry').hidden=true
   message(emailOnly?'Email delivery is limited to the Supabase project team. Open the link in this browser within 15 minutes.':next==='reset-password'?'Email verified. Choose a new password.':'')
 }
-function showRooms({user}){
+function showRooms({user,settings}){
+  loadSettings(settings)
   $('player').textContent=user.username
   $('name').value=user.username
   $('linkEmail').hidden=!!user.verified
@@ -224,9 +225,41 @@ function guide(){
   document.exitPointerLock?.()
   const touch=document.body.classList.contains('mobile')
   const tips=touch?
-    'Left stick   Move • push to edge to sprint\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch   Tap to toggle\nJump   Leap over low obstacles\nHeal / Wall   Use supplies\nWeapon bar   Tap to equip':
-    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Toggle crouch\nLeft click   Shoot      Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal      G   Deploy Gloo Wall'
+    'Left stick   Move • push to edge to sprint\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal / Wall   Use supplies\nWeapon bar   Tap to equip':
+    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal      G   Deploy Gloo Wall'
   modal('Controls',tips+'\n\nWalk over loot to collect it. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
+}
+const sliders={mouseLook:'Mouse camera',mouseAim:'Mouse aim',touchLook:'Touch camera',touchAim:'Touch aim'}
+for(const [id,name] of Object.entries(sliders)){
+  const row=document.createElement('label')
+  row.innerHTML=name+'<output></output><input type="range" id="'+id+'" min="10" max="250" step="5">'
+  $('sliders').append(row)
+  $(id).oninput=()=>row.querySelector('output').value=$(id).value+'%'
+}
+function setSliders(defaults){
+  for(const id of Object.keys(sliders)){
+    $(id).value=defaults?100:setting(id)??100
+    $(id).oninput()
+  }
+}
+$('tune').onclick=$('tuneGuide').onclick=()=>{
+  setSliders(false)
+  $('tuneStatus').textContent='100% is the default. Settings follow your account.'
+  modal('Sensitivity','')
+}
+$('standard').onclick=()=>setSliders(true)
+$('tuning').onsubmit=async e=>{
+  e.preventDefault()
+  $('saveTune').disabled=true
+  $('tuneStatus').textContent='Saving…'
+  try{
+    const changes={}
+    for(const id of Object.keys(sliders))if(Number($(id).value)!==(setting(id)??100))changes[id]=Number($(id).value)
+    await saveSettings(changes)
+    $('tuneStatus').textContent='Saved to your account.'
+    layout.refresh()
+  }catch(err){$('tuneStatus').textContent=err.message}
+  finally{$('saveTune').disabled=false}
 }
 $('keys').onclick=$('guide').onclick=guide
 window.addEventListener('keydown',e=>{
@@ -266,9 +299,10 @@ function frame(now){
   const view=input.view()
   for(const p of state.players){
     const {pose,unit}=units.get(p.id)
-    const {x,y,z,yaw}=pose
+    const {x,y,z,yaw,flat}=pose
     Object.assign(pose,p)
     const rate=p===me?32:17
+    pose.flat=T.MathUtils.damp(flat||0,p.flat||0,28,dt)
     pose.x=T.MathUtils.damp(x,p.x,rate,dt)
     pose.y=T.MathUtils.damp(y,p.y,rate,dt)
     pose.z=T.MathUtils.damp(z,p.z,rate,dt)

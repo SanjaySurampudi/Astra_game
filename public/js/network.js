@@ -1,5 +1,14 @@
 let token=sessionStorage.getItem('astraSession')
+let preferences={}
+export function loadSettings(data){preferences=data||{}}
+export function setting(name){return preferences[name]}
+export async function saveSettings(values){
+  const session=token
+  const result=await request('settings',values)
+  if(token===session)loadSettings(result.settings)
+}
 export function forget(){
+  loadSettings()
   token=null
   sessionStorage.removeItem('astraSession')
 }

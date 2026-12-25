@@ -60,3 +60,22 @@ export function ray(origin,dir,b){
   }
   return near
 }
+
+// Shared by the shoulder camera and server hitscan. The body rotates into
+// the crawl while the helmet stays lifted above the ground.
+export function eyePoint(p){
+  const t=p.flat||0,a=t*1.41,d=.68*Math.sin(a)
+  return {x:p.x+d*Math.sin(p.yaw),z:p.z-d*Math.cos(p.yaw),
+    y:p.y+(1-t)*(p.crouch?1.09:1.62)+t*.49}
+}
+export function hitDistances(p,origin,dir){
+  const eye=eyePoint(p),t=p.flat||0
+  const skull=ray(origin,dir,box(eye.x,eye.z,.43,.45,.43,'head',eye.y-.21))
+  if(!t)return [ray(origin,dir,box(p.x,p.z,.7,.58,p.crouch?.88:1.41,'body',p.y)),skull]
+  const s=Math.sin(p.yaw),c=Math.cos(p.yaw)
+  const x=origin.x-p.x,z=origin.z-p.z
+  const local={x:x*c+z*s,z:z*c-x*s,y:origin.y}
+  const aim={x:dir.x*c+dir.z*s,z:dir.z*c-dir.x*s,y:dir.y}
+  const body=ray(local,aim,box(0,.13*t,.67,.58+.84*t,1.41-.95*t,'body',p.y))
+  return [body,skull]
+}

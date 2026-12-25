@@ -1,3 +1,4 @@
+import {setting} from './network.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { guns } from './config.js'
@@ -5,6 +6,28 @@ import { guns } from './config.js'
 export const labels=[...guns.map(g=>g.name),'Medkit','Gloo Wall']
 export const colors=[0xffba39,0xff5841,0xbf86ff,0x55ff99,0x55edff]
 const cache=new Map()
+// Decode the embedded material atlas once and reuse each tile across matches.
+export function imageSource(name){
+  return getComputedStyle(document.documentElement).getPropertyValue('--'+name).trim().slice(4,-1).replaceAll('"','')
+}
+const atlas=new Image()
+export const surfaces=Array.from({length:4},(_,i)=>{
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=512
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle='#bbb';ctx.fillRect(0,0,512,512)
+  const surface=new T.CanvasTexture(canvas)
+  surface.wrapS=surface.wrapT=T.MirroredRepeatWrapping
+  surface.anisotropy=4
+  atlas.addEventListener('load',()=>{
+    const w=atlas.width/2,h=atlas.height/2
+    ctx.drawImage(atlas,i%2*w+5,Math.floor(i/2)*h+5,w-10,h-10,0,0,512,512)
+    surface.needsUpdate=true
+  })
+  return surface
+})
+atlas.src=imageSource('materials')
+const fabric=new T.MeshLambertMaterial({vertexColors:true,map:surfaces[3],color:new T.Color(1.9,1.9,1.9)})
 const paint=new T.MeshLambertMaterial({vertexColors:true,flatShading:false})
 // Bake rigid components into one vertex-colored draw per moving part.
 export function part(parent,key,blocks,x=0,y=0,z=0){
@@ -25,7 +48,7 @@ export function part(parent,key,blocks,x=0,y=0,z=0){
     })
     cache.set(key,mergeGeometries(pieces))
   }
-  const mesh=new T.Mesh(cache.get(key),paint)
+  const mesh=new T.Mesh(cache.get(key),['vest','thigh','shin','upper','lower','helmet'].includes(key)?fabric:paint)
   mesh.position.set(x,y,z)
   parent.add(mesh)
   return mesh
@@ -54,7 +77,7 @@ export function model(parent,type){
 // One-shot actions are consumed by the next network tick.
 export function controls(canvas,active){
   const held=new Set(), actions={}
-  let yaw=0,pitch=0,fire=false,aim=false,crouch=false,slot
+  let yaw=0,pitch=0,fire=false,aim=false,crouch=false,prone=false,slot
   const listeners=new AbortController()
   function listen(target,event,fn){target.addEventListener(event,fn,{signal:listeners.signal})}
   const stick=document.getElementById('stick'), pointers=new Map()
@@ -62,6 +85,11 @@ export function controls(canvas,active){
   let dx=0,dz=0
   function toggle(name,value){
     pad.querySelector('[data-action="'+name+'"]').classList.toggle('on',value)
+  }
+  function stance(kind){
+    prone=kind==='prone'&&!prone
+    crouch=kind==='crouch'&&!crouch
+    toggle('prone',prone);toggle('crouch',crouch)
   }
   function center(){
     dx=dz=0
@@ -72,7 +100,7 @@ export function controls(canvas,active){
     pointers.clear()
     for(const el of pad.querySelectorAll('.on'))el.classList.remove('on')
     held.clear()
-    fire=aim=crouch=false
+    fire=aim=crouch=prone=false
     slot=undefined
     for(const key in actions)delete actions[key]
   }
@@ -86,7 +114,7 @@ export function controls(canvas,active){
       dx=x/length;dz=-y/length
       stick.firstElementChild.style.transform='translate('+dx*radius+'px,'+(-dz*radius)+'px)'
     }else if(p.action==='look'||p.action==='fire'){
-      const rate=(aim?.85:2.6)/Math.max(360,Math.min(innerHeight,innerWidth))
+      const rate=(aim?.85:2.6)*(setting(aim?'touchAim':'touchLook')??100)/100/Math.max(360,Math.min(innerHeight,innerWidth))
       yaw+=(e.clientX-p.x)*rate
       pitch=T.MathUtils.clamp(pitch-(e.clientY-p.y)*rate,-1.48,1.48)
     }
@@ -98,7 +126,7 @@ export function controls(canvas,active){
     pointers.delete(e.pointerId)
     if(p.action==='move')center()
     if(p.action==='fire')fire=false
-    if(!['look','aim','crouch'].includes(p.action))toggle(p.action,false)
+    if(!['look','aim','crouch','prone'].includes(p.action))toggle(p.action,false)
   }
   function press(e){
     if(!active()||e.pointerType==='mouse'&&e.target===canvas)return
@@ -111,7 +139,7 @@ export function controls(canvas,active){
     el.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId,{action,x:e.clientX,y:e.clientY})
     if(action==='aim'){aim=!aim;toggle(action,aim)}
-    else if(action==='crouch'){crouch=!crouch;toggle(action,crouch)}
+    else if(action==='crouch'||action==='prone')stance(action)
     else if(action!=='look'){
       toggle(action,true)
       if(action==='fire'){fire=true;actions.trigger=true}
@@ -141,14 +169,15 @@ export function controls(canvas,active){
   })
   listen(window,'mousemove',e=>{
     if(!active()||document.pointerLockElement!==canvas)return
-    const rate=aim?.0011:.0024
+    const rate=(aim?.0011:.0024)*(setting(aim?'mouseAim':'mouseLook')??100)/100
     yaw+=e.movementX*rate
     pitch=T.MathUtils.clamp(pitch-e.movementY*rate,-1.48,1.48)
   })
   listen(window,'keydown',e=>{
     if(!active()||e.repeat||document.pointerLockElement!==canvas)return
     held.add(e.code)
-    if(e.code==='KeyC')crouch=!crouch
+    if(e.code==='KeyC')stance('crouch')
+    if(e.code==='KeyZ')stance('prone')
     if(e.code==='KeyH')actions.heal=true
     if(e.code==='KeyG')actions.wall=true
     if(e.code==='Space')actions.jump=true
@@ -159,7 +188,7 @@ export function controls(canvas,active){
     clear,reset(angle){clear();yaw=angle;pitch=0},
     view(){return {yaw,pitch,aim}},
     read(){
-      const packet={yaw,pitch,aim,fire:fire||!!actions.trigger,crouch,slot,...actions,
+      const packet={yaw,pitch,aim,fire:fire||!!actions.trigger,crouch,prone,slot,...actions,
         sprint:Math.hypot(dx,dz)>.88||held.has('ShiftLeft')||held.has('ShiftRight'),
         right:dx+held.has('KeyD')-held.has('KeyA'),forward:dz+held.has('KeyW')-held.has('KeyS')}
       for(const key in actions)delete actions[key]

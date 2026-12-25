@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { saveMatch } from './db.js'
-import { HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,box,blocked,ray } from '../public/js/config.js'
+import { HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
 
 const live=r=>r.players.filter(p=>p.hp>0)
 const clamp=(n,m=1)=>Number.isFinite(n)?Math.max(-m,Math.min(n,m)):0
@@ -40,7 +40,7 @@ function fire(r,p){
   const g=guns[p.slot]
   if(!p.owned.includes(p.slot)||r.time<p.nextShot)return
   p.nextShot=r.time+g.interval/1000
-  const origin={x:p.x,y:p.y+(p.crouch?1.09:1.62),z:p.z}
+  const origin=eyePoint(p)
   const jitter=()=>g.spread*(p.aim?.55:1)*(Math.random()*2-1)
   const ends=[]
   for(let i=0;i<g.pellets&&r.phase==='playing';i++){
@@ -54,9 +54,7 @@ function fire(r,p){
     }
     for(const q of live(r)){
       if(q===p)continue
-      const h=q.crouch?.88:1.41
-      const body=ray(origin,dir,box(q.x,q.z,.75,.65,h,'body',q.y))
-      const skull=ray(origin,dir,box(q.x,q.z,.48,.48,.46,'head',q.y+h))
+      const [body,skull]=hitDistances(q,origin,dir)
       if(Math.min(body,skull)<range){
         range=Math.min(body,skull)
         target=q
@@ -74,27 +72,36 @@ function move(r,p){
   p.yaw=clamp(u.yaw,1e6)
   p.pitch=clamp(u.pitch,1.48)
   p.aim=!!u.aim
-  p.crouch=!!u.crouch && !p.y
-  p.sprint=!!u.sprint && !p.aim && !p.crouch && !u.fire
+  const space=(x,z)=>!terrain.some(b=>overlap(x,z,b))&&!r.walls.some(w=>w.parts.some(b=>overlap(x,z,b)))
+  const overlap=(x,z,b)=>b.y<1&&Math.hypot(Math.max(0,Math.abs(x-b.x)-b.w/2),Math.max(0,Math.abs(z-b.z)-b.d/2))<.95
+  p.prone=!!u.prone&&!p.y&&space(p.x,p.z)
+  p.flat=Math.max(0,Math.min(1,p.flat+(p.prone?1:-1)*3/HZ))
+  p.crouch=!!u.crouch && !p.y&&!p.flat
+  p.sprint=!!u.sprint && !p.aim && !p.crouch && !p.flat && !u.fire
   p.slot=p.owned.includes(u.slot)?u.slot:p.slot
-  if(u.jump&&!p.y&&!p.crouch)p.vy=6
+  if(u.jump&&!p.y&&!p.crouch&&!p.flat)p.vy=6
   u.jump=false
   p.vy-=17/HZ
   p.y=Math.max(0,p.y+p.vy/HZ)
   if(!p.y)p.vy=0
   const x=clamp(u.right), z=clamp(u.forward), length=Math.hypot(x,z)
-  const speed=(p.crouch||p.aim?CROUCH:p.sprint?SPRINT:SPEED)/HZ/Math.max(1,length)
+  const speed=(p.flat?1.35:p.crouch||p.aim?CROUCH:p.sprint?SPRINT:SPEED)/Math.max(1,length)
   const s=Math.sin(p.yaw), c=Math.cos(p.yaw)
   const free=(a,b)=>Math.hypot(a,b)<LIMIT&&!blocked(a,b,p.y,terrain)&&!r.walls.some(w=>blocked(a,b,p.y,w.parts))
-  const nx=p.x+(x*c+z*s)*speed,nz=p.z+(x*s-z*c)*speed
-  if(free(nx,p.z))p.x=nx
-  if(free(p.x,nz))p.z=nz
-  p.moving=length>.01
+  const gain=1-Math.exp(-(p.y?4:length?14:23)/HZ)
+  p.vx+=((x*c+z*s)*speed-p.vx)*gain
+  p.vz+=((x*s-z*c)*speed-p.vz)*gain
+  const nx=p.x+p.vx/HZ,nz=p.z+p.vz/HZ
+  if(free(nx,p.z)&&(!p.flat||space(nx,p.z)))p.x=nx
+  else p.vx=0
+  if(free(p.x,nz)&&(!p.flat||space(p.x,nz)))p.z=nz
+  else p.vz=0
+  p.moving=Math.hypot(p.vx,p.vz)>.1
   if(u.heal&&p.meds&&p.hp<100){p.meds--;p.hp=Math.min(100,p.hp+45)}
   u.heal=false
   if(u.wall&&p.gloo){
     const parts=panels(p.x,p.z,p.yaw)
-    if(!live(r).some(q=>blocked(q.x,q.z,q.y,parts)) &&
+    if(!live(r).some(q=>blocked(q.x,q.z,q.y,parts)||q.flat&&parts.some(b=>overlap(q.x,q.z,b))) &&
        !parts.some(b=>blocked(b.x,b.z,0,terrain))){
       p.gloo--
       r.walls.push({id:++r.serial,hp:300,parts})
@@ -156,7 +163,7 @@ export function manageRooms(io){
         const a=2*Math.PI*i/room.players.length
         const yaw=-a
         Object.assign(p,{x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
-          input:{yaw},hp:100,kills:0,slot:0,owned:[0],meds:1,gloo:2,nextShot:0})
+          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],meds:1,gloo:2,nextShot:0})
       })
       room.channel.emit('begin',snapshot(room))
     })

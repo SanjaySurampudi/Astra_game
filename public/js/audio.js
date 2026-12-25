@@ -61,9 +61,9 @@ export function gameAudio(){
     if(!ctx||!p?.hp)return
     const now=ctx.currentTime
     if(p.moving&&!p.y&&now>=nextStep){
-      sound('noise',850,135,.15,p.crouch?.12:.38)
+      sound('noise',850,135,.15,p.prone?.06:p.crouch?.12:.38)
       sound('sine',105,55,.1,.14)
-      nextStep=now+(p.crouch?.5:p.sprint?.235:.34)
+      nextStep=now+(p.prone?.72:p.crouch?.5:p.sprint?.235:.34)
     }
     if((Math.hypot(p.x,p.z)>radius||time%45>=35)&&now>=nextAlarm){
       sound('triangle',550,380,.28,.24)

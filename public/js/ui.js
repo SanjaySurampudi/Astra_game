@@ -1,7 +1,10 @@
 import {terrain,LIMIT,ZONE_SECONDS} from './config.js'
 import {labels} from './weapons.js'
+import {signedIn,saveSettings,setting} from './network.js'
 export const $=id=>document.getElementById(id)
 export function modal(title,body){
+  $('tuning').hidden=title!=='Sensitivity'
+  $('tuneGuide').hidden=title!=='Controls'||!signedIn()
   $('phoneMenu').hidden=title!=='Controls'||!document.body.classList.contains('mobile')
   $('heading').textContent=title
   $('details').textContent=body
@@ -83,12 +86,15 @@ export function mobileLayout(input,inMatch){
   const mobile=()=>body.classList.contains('mobile')
   const items=[...pad.children]
   const keyOf=el=>el.dataset.action||'weapons'
-  const storage=()=>innerWidth>=innerHeight?'astra.hud.wide.v1':'astra.hud.tall.v1'
+  const storage=()=>innerWidth>=innerHeight?'wide':'tall'
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
   let editing=false,drag=null,selected,portraitOK=false,wideRequested=false
   let key=storage(),draft={},drafts={}
+  function deviceLayout(){
+    try{return JSON.parse(localStorage.getItem('astra.hud.'+key+'.v1'))||{}}catch{return {}}
+  }
   function getLayout(){
-    try{return JSON.parse(localStorage.getItem(key))||{}}catch{return {}}
+    return signedIn()?structuredClone(setting(key)||{}):deviceLayout()
   }
   function draw(el,entry){
     el.removeAttribute('style')
@@ -137,6 +143,7 @@ export function mobileLayout(input,inMatch){
       }
     }
     if(innerWidth>=innerHeight)portraitOK=false
+    if(editing)$('importLocal').hidden=!signedIn()||!Object.keys(deviceLayout()).length
     $('rotate').hidden=!mobile()||portraitOK||innerWidth>=innerHeight||!(editing||inMatch()||wideRequested)
     if(!$('hud').hidden&&mobile())apply()
   }
@@ -169,19 +176,23 @@ export function mobileLayout(input,inMatch){
     body.classList.add('editing')
     tools.hidden=$('hud').hidden=false
     tools.classList.remove('bottom')
-    $('editTip').textContent=inMatch()?'Match is live':'Drag to move'
+    $('editTip').textContent=inMatch()?'Match is live':signedIn()?'Account HUD':'Device only'
     for(const el of $('slots').children)el.disabled=false
     choose(pad.querySelector('[data-action=fire]'))
     refresh()
   }
-  function close(save=false){
+  async function close(save=false){
     if(!editing)return
     if(save){
       try{
         drafts[key]=draft
-        for(const [name,value] of Object.entries(drafts))localStorage.setItem(name,JSON.stringify(value))
+        $('saveLayout').disabled=true
+        $('editTip').textContent='Saving…'
+        if(signedIn())await saveSettings(drafts)
+        else for(const [name,value] of Object.entries(drafts))localStorage.setItem('astra.hud.'+name+'.v1',JSON.stringify(value))
       }
-      catch{$('editTip').textContent='Storage blocked';return}
+      catch{$('editTip').textContent='Save failed • retry';return}
+      finally{$('saveLayout').disabled=false}
     }
     editing=false;drag=null
     body.classList.remove('editing')
@@ -194,6 +205,7 @@ export function mobileLayout(input,inMatch){
   for(const b of document.querySelectorAll('.customize'))b.onclick=open
   for(const b of document.querySelectorAll('.wideMode'))b.onclick=landscape
   $('dock').onclick=()=>tools.classList.toggle('bottom')
+  $('importLocal').onclick=()=>{draft=deviceLayout();apply();choose(selected);$('editTip').textContent='Save to sync'}
   $('defaults').onclick=()=>{draft={};apply();choose(selected);$('editTip').textContent='Defaults • save to keep'}
   $('saveLayout').onclick=()=>close(true)
   $('cancelLayout').onclick=()=>close()
