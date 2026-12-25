@@ -33,9 +33,9 @@
 <div id="waiting" hidden><label>Room passcode</label><div class="row"><b id="pin"></b><button id="copy">Copy link</button></div><p id="roster"></p><div class="row"><button class="gold" id="start">Start match</button><button id="leave">Leave</button></div></div>
 <div role="status" id="message">Loading island…</div>
 </section>
-<footer><i></i> <span id="connection">Connecting</span><button id="keys">⌨ &nbsp; Controls</button></footer>
+<footer><i></i> <span id="connection">Connecting</span><button class="wideMode">Landscape</button><button class="customize">Custom HUD</button><button id="keys">Controls</button></footer>
 </main>
-<dialog id="modal"><button id="close" aria-label="Close">×</button><h2 id="heading"></h2><div id="details"></div></dialog>
+<dialog id="modal"><button id="close" aria-label="Close">×</button><h2 id="heading"></h2><div class="row" id="phoneMenu" hidden><button class="wideMode">Landscape</button><button class="customize">Custom HUD</button></div><div id="details"></div></dialog>
 <div id="hud" hidden>
 <canvas id="map" width="320" height="320"></canvas><div id="zone"></div>
 <div id="counts"></div><div id="feed"></div><div id="cross"></div><div id="notice"></div>
@@ -51,6 +51,14 @@
 <div id="slots"><button data-action="0">AR</button><button data-action="1">Shotgun</button><button data-action="2">Sniper</button></div>
 </div>
 <div id="gear"></div><div id="prompt"></div></div>
+<section id="layoutTools" hidden>
+<div><b id="partName">Fire</b><span id="editTip">Drag to move</span></div>
+<label>Size <input id="scaleControl" type="range" min="75" max="175" step="5"></label>
+<label>Opacity <input id="alphaControl" type="range" min="30" max="100" step="5"></label>
+<button id="dock" aria-label="Move toolbar">⇅</button><button id="defaults">Reset</button><button id="cancelLayout">Cancel</button><button class="gold" id="saveLayout">Save</button>
+</section>
+<section id="rotate" hidden><div><h2>Rotate your phone</h2><p>Turn sideways for a wider view. If needed, turn off rotation lock.</p>
+<button class="wideMode gold">Landscape</button><button id="stay">Keep portrait</button></div></section>
 <section id="result" hidden><h2 id="title"></h2><p id="score"></p><p id="saved"></p><button class="gold" id="back">Return to lobby</button></section>
 <script type="module" src="/js/main.js"></script>
 </body></html>

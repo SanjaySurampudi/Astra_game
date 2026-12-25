@@ -2,6 +2,7 @@ import {terrain,LIMIT,ZONE_SECONDS} from './config.js'
 import {labels} from './weapons.js'
 export const $=id=>document.getElementById(id)
 export function modal(title,body){
+  $('phoneMenu').hidden=title!=='Controls'||!document.body.classList.contains('mobile')
   $('heading').textContent=title
   $('details').textContent=body
   $('modal').showModal()
@@ -55,7 +56,7 @@ export function hud(state,p){
   if(mobile){
     for(const btn of $('slots').children){
       const i=Number(btn.dataset.action)
-      btn.disabled=!p.owned.includes(i)
+      btn.disabled=!document.body.classList.contains('editing')&&!p.owned.includes(i)
       btn.classList.toggle('selected',p.slot===i)
     }
     for(const [name,num] of [['heal',p.meds],['wall',p.gloo]]){
@@ -73,4 +74,145 @@ export function results(me,winner,rows){
   $('score').textContent=p.kills+' kills  •  '+p.survival_seconds+'s survived  •  Winner: '+rows.find(q=>q.placement===1).username
   $('saved').textContent='Saving…'
   $('result').hidden=false
+}
+
+// Layout coordinates are relative to the safe area, with a separate profile
+// for each orientation. Untouched buttons keep their responsive CSS positions.
+export function mobileLayout(input,inMatch){
+  const body=document.body,pad=$('touch'),tools=$('layoutTools')
+  const mobile=()=>body.classList.contains('mobile')
+  const items=[...pad.children]
+  const keyOf=el=>el.dataset.action||'weapons'
+  const storage=()=>innerWidth>=innerHeight?'astra.hud.wide.v1':'astra.hud.tall.v1'
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
+  let editing=false,drag=null,selected,portraitOK=false,wideRequested=false
+  let key=storage(),draft={},drafts={}
+  function getLayout(){
+    try{return JSON.parse(localStorage.getItem(key))||{}}catch{return {}}
+  }
+  function draw(el,entry){
+    el.removeAttribute('style')
+    if(!entry||![entry.x,entry.y,entry.size,entry.alpha].every(Number.isFinite))return
+    const scale=clamp(entry.size,75,175)/100
+    const w=el.offsetWidth*scale/2,h=el.offsetHeight*scale/2
+    const x=clamp(entry.x*pad.clientWidth,w,pad.clientWidth-w)
+    const guide=$('guide').getBoundingClientRect()
+    const rect=pad.getBoundingClientRect()
+    const underGuide=x+w>guide.left-rect.left&&x-w<guide.right-rect.left
+    const y=clamp(entry.y*pad.clientHeight,h+(underGuide?guide.bottom-rect.top+4:0),pad.clientHeight-h)
+    Object.assign(el.style,{left:x+'px',top:y+'px',right:'auto',bottom:'auto',
+      transform:'translate(-50%,-50%) scale('+scale+')',opacity:clamp(entry.alpha,30,100)/100})
+  }
+  function apply(){
+    const layout=editing?draft:getLayout()
+    for(const el of items)draw(el,layout[keyOf(el)])
+  }
+  function choose(el){
+    selected=el
+    for(const it of items)it.classList.toggle('chosen',it===el)
+    const id=keyOf(el),entry=draft[id]
+    $('partName').textContent=id==='move'?'Joystick':id
+    $('scaleControl').value=entry?.size??100
+    $('alphaControl').value=entry?.alpha??100
+  }
+  function update(x,y){
+    const rect=pad.getBoundingClientRect(),box=selected.getBoundingClientRect()
+    const entry=draft[keyOf(selected)]={
+      x:clamp(((x??box.left+box.width/2)-rect.left)/rect.width,0,1),
+      y:clamp(((y??box.top+box.height/2)-rect.top)/rect.height,0,1),
+      size:Number($('scaleControl').value),alpha:Number($('alphaControl').value)
+    }
+    draw(selected,entry)
+  }
+  function refresh(){
+    const orientation=storage()
+    if(key!==orientation){
+      if(editing)drafts[key]=draft
+      key=orientation
+      drag=null
+      input.clear()
+      if(editing){
+        draft=drafts[key]||getLayout()
+        choose(selected)
+      }
+    }
+    if(innerWidth>=innerHeight)portraitOK=false
+    $('rotate').hidden=!mobile()||portraitOK||innerWidth>=innerHeight||!(editing||inMatch()||wideRequested)
+    if(!$('hud').hidden&&mobile())apply()
+  }
+  async function landscape(){
+    if(!mobile())return
+    wideRequested=true
+    portraitOK=false
+    $('modal').close()
+    input.clear()
+    refresh()
+    try{
+      if(!document.fullscreenElement)await document.documentElement.requestFullscreen?.({navigationUI:'hide'})
+    }catch{}
+    try{if(wideRequested)await screen.orientation?.lock?.('landscape')}catch{}
+    refresh()
+  }
+  function unlock(){
+    wideRequested=false
+    try{screen.orientation?.unlock?.()}catch{}
+    $('rotate').hidden=true
+  }
+  $('stay').onclick=()=>{portraitOK=true;unlock()}
+  function open(){
+    $('modal').close()
+    input.clear()
+    editing=true
+    key=storage()
+    draft=getLayout()
+    drafts={}
+    body.classList.add('editing')
+    tools.hidden=$('hud').hidden=false
+    tools.classList.remove('bottom')
+    $('editTip').textContent=inMatch()?'Match is live':'Drag to move'
+    for(const el of $('slots').children)el.disabled=false
+    choose(pad.querySelector('[data-action=fire]'))
+    refresh()
+  }
+  function close(save=false){
+    if(!editing)return
+    if(save){
+      try{
+        drafts[key]=draft
+        for(const [name,value] of Object.entries(drafts))localStorage.setItem(name,JSON.stringify(value))
+      }
+      catch{$('editTip').textContent='Storage blocked';return}
+    }
+    editing=false;drag=null
+    body.classList.remove('editing')
+    selected.classList.remove('chosen')
+    tools.hidden=true
+    $('hud').hidden=!inMatch()
+    input.clear()
+    refresh()
+  }
+  for(const b of document.querySelectorAll('.customize'))b.onclick=open
+  for(const b of document.querySelectorAll('.wideMode'))b.onclick=landscape
+  $('dock').onclick=()=>tools.classList.toggle('bottom')
+  $('defaults').onclick=()=>{draft={};apply();choose(selected);$('editTip').textContent='Defaults • save to keep'}
+  $('saveLayout').onclick=()=>close(true)
+  $('cancelLayout').onclick=()=>close()
+  for(const id of ['scaleControl','alphaControl'])$(id).oninput=()=>update()
+  pad.addEventListener('pointerdown',e=>{
+    if(!editing||drag)return
+    const el=items.find(item=>item.contains(e.target))
+    if(!el)return
+    e.preventDefault()
+    choose(el)
+    const r=el.getBoundingClientRect()
+    drag={id:e.pointerId,x:r.left+r.width/2-e.clientX,y:r.top+r.height/2-e.clientY}
+    pad.setPointerCapture(e.pointerId)
+  },true)
+  pad.addEventListener('pointermove',e=>{
+    if(drag?.id===e.pointerId)update(e.clientX+drag.x,e.clientY+drag.y)
+  })
+  pad.addEventListener('lostpointercapture',e=>{if(drag?.id===e.pointerId)drag=null})
+  window.addEventListener('resize',refresh)
+  window.addEventListener('keydown',e=>{if(editing&&e.key==='Escape')close()})
+  return {refresh,landscape,close,unlock,blocked:()=>editing||!$('rotate').hidden}
 }

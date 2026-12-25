@@ -5,7 +5,7 @@ import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
 import {gameAudio} from './audio.js'
 import {connect,request,signedIn,forget} from './network.js'
-import {$,modal,historyPanel,feed,damage,hud,results} from './ui.js'
+import {$,modal,historyPanel,feed,damage,hud,results,mobileLayout} from './ui.js'
 
 const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&innerWidth<1024
 document.body.classList.toggle('mobile',mobile)
@@ -21,8 +21,9 @@ resize()
 window.addEventListener('resize',resize)
 const sound=gameAudio(),units=new Map(),follow=shoulderCamera(camera)
 let socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
-const active=()=>!!me?.hp&&!ended&&!$('modal').open
+const active=()=>!!me?.hp&&!ended&&!$('modal').open&&!layout.blocked()
 const input=controls(canvas,active)
+const layout=mobileLayout(input,()=>!!state&&!ended)
 function message(text){$('message').textContent=text}
 function notice(text){
   clearTimeout(noticeTimer)
@@ -30,6 +31,8 @@ function notice(text){
   noticeTimer=setTimeout(()=>$('notice').textContent='',1700)
 }
 function reset(error=''){
+  layout.close()
+  layout.unlock()
   socket?.removeAllListeners().disconnect()
   socket=null
   document.exitPointerLock?.()
@@ -72,6 +75,7 @@ const handlers={
     message(data.players.length<2?'Share your room link with a friend.':$('start').disabled?'Waiting for the host…':'')
   },
   begin(s){
+    layout.close()
     $('modal').close()
     canvas.hidden=false
     $('home').hidden=true
@@ -79,6 +83,7 @@ const handlers={
     map=arena(scene);effects=tracers(scene)
     for(const p of s.players)units.set(p.id,{unit:soldier(scene),pose:{...p}})
     sync(s);input.reset(me.yaw)
+    layout.refresh()
     notice('Last player standing wins')
   },
   state:s=>{if(!ended)sync(s)},
@@ -98,6 +103,8 @@ const handlers={
     if(e.victim===me.username)document.exitPointerLock?.()
   },
   end(e){
+    layout.close()
+    layout.unlock()
     $('modal').close()
     ended=true;sync(e.state)
     document.exitPointerLock?.()
@@ -110,6 +117,7 @@ async function enter(create){
   const pin=$('code').value
   if(!create&&!/^\d{4}$/.test(pin))return message('Enter a four-digit code or create a room.')
   sound.unlock()
+  if(mobile)layout.landscape()
   $('create').disabled=$('join').disabled=true
   message('Connecting…')
   try{
@@ -222,7 +230,7 @@ function guide(){
 }
 $('keys').onclick=$('guide').onclick=guide
 window.addEventListener('keydown',e=>{
-  if(state&&!ended&&!e.repeat&&(e.code==='Slash'||e.key==='?')){
+  if(state&&!ended&&!layout.blocked()&&!e.repeat&&(e.code==='Slash'||e.key==='?')){
     e.preventDefault()
     guide()
   }
