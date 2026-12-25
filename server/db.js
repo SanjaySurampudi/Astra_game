@@ -10,7 +10,10 @@ pool?.on('error', err => console.error('Idle database connection', err.message))
 const local = new Map()
 
 export async function initDB() {
-  if (!pool) return console.warn('No DATABASE_URL. Local demo stats reset on restart.')
+  if (!pool) {
+    if(process.env.RENDER || process.env.NODE_ENV==='production')throw Error('DATABASE_URL required')
+    return console.warn('No DATABASE_URL. Local demo stats reset on restart.')
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY, username VARCHAR(32) UNIQUE,
@@ -23,19 +26,45 @@ export async function initDB() {
       survival_seconds INT, played_at TIMESTAMP DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS matches_recent ON matches(user_id, played_at DESC, id DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS users_name_ci ON users(lower(username));
+    CREATE TABLE IF NOT EXISTS credentials (
+      user_id INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      password_hash TEXT NOT NULL
+    );
+    ALTER TABLE credentials ENABLE ROW LEVEL SECURITY;
   `)
 }
 
-export async function profile(username) {
+export async function register(username,hash) {
   if (!pool) {
-    if (!local.has(username)) local.set(username, {
+    if([...local.keys()].some(n=>n.toLowerCase()===username.toLowerCase()))return null
+    local.set(username, {
       user: { id:local.size+1, username, total_kills:0, booyahs:0, matches_played:0, created_at:new Date() },
-      history:[]
+      history:[],hash
     })
-    return local.get(username)
+    return local.get(username).user.id
   }
-  await pool.query('INSERT INTO users(username) VALUES($1) ON CONFLICT(username) DO NOTHING',[username])
-  const {rows:[user]} = await pool.query('SELECT * FROM users WHERE username=$1',[username])
+  const {rows}=await pool.query(`
+    WITH account AS (INSERT INTO users(username) VALUES($1) ON CONFLICT DO NOTHING RETURNING id)
+    INSERT INTO credentials(user_id,password_hash) SELECT id,$2 FROM account RETURNING user_id`,[username,hash])
+  return rows[0]?.user_id
+}
+
+export async function credential(username){
+  if(!pool){
+    const row=[...local.values()].find(r=>r.user.username.toLowerCase()===username.toLowerCase())
+    return row && {id:row.user.id,hash:row.hash}
+  }
+  const {rows}=await pool.query('SELECT id,password_hash AS hash FROM users JOIN credentials ON user_id=id WHERE lower(username)=lower($1)',[username])
+  return rows[0]
+}
+
+export async function profile(id) {
+  if(!pool){
+    const {user,history}=[...local.values()].find(r=>r.user.id===id)
+    return {user,history}
+  }
+  const {rows:[user]} = await pool.query('SELECT id,username,total_kills,booyahs,matches_played,created_at FROM users WHERE id=$1',[id])
   const {rows:history} = await pool.query(
     'SELECT * FROM matches WHERE user_id=$1 ORDER BY played_at DESC,id DESC LIMIT 10',[user.id])
   return {user,history}

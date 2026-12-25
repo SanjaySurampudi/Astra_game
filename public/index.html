@@ -12,12 +12,17 @@
 <main id="home">
 <header><b class="brand"><svg width="38" height="34" viewBox="0 0 40 34"><path fill="#ffb327" d="M0 32 19 1h6L12 26h9l-4 6zm22-12 5-10 13 22H29z"/></svg> ASTRA</b>
 <nav><button id="sound" aria-label="Toggle sound"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M3 9h4l5-5v16l-5-5H3z"/><path id="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
-<button id="history"><span>↺</span> History</button></nav></header>
+<button id="history" hidden><span>↺</span> History</button></nav></header>
 <section id="panel">
 <div class="tag">BATTLE ROYALE</div>
 <h1>ASTRA<br><em>ISLAND</em></h1>
-<form id="entry">
-<label for="name">Player name</label><input id="name" required maxlength="32" placeholder="Enter your name" autocomplete="nickname">
+<form id="account" method="post">
+<label for="name">Username</label><input id="name" required minlength="3" maxlength="32" placeholder="Your player name" autocomplete="username">
+<label for="password">Password</label><input type="password" id="password" required minlength="12" maxlength="128" placeholder="At least 12 characters" autocomplete="current-password">
+<div class="row"><button class="gold" id="submitAccount">Log in →</button><button id="switch" type="button">Sign up</button></div>
+</form>
+<form id="entry" hidden>
+<div class="row identity"><b id="player"></b><button type="button" id="logout">Log out</button></div>
 <label for="code">Room passcode</label><input id="code" maxlength="4" inputmode="numeric" placeholder="4-digit code" pattern="[0-9]{4}" autocomplete="off">
 <div class="row"><button class="gold" id="join">Join room <strong>→</strong></button><button type="button" id="create">＋ Create room</button></div>
 </form>

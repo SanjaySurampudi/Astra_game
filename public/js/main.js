@@ -4,7 +4,7 @@ import {arena} from './arena.js'
 import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
 import {gameAudio} from './audio.js'
-import {connect,profile} from './network.js'
+import {connect,request,signedIn,forget} from './network.js'
 import {$,modal,historyPanel,feed,damage,hud,results,vista} from './ui.js'
 
 const canvas=$('game'),renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true})
@@ -44,7 +44,10 @@ function reset(error=''){
   map=effects=state=me=null
   ended=false
   for(const key of ['waiting','hud','result'])$(key).hidden=true
-  $('entry').hidden=$('home').hidden=false
+  $('home').hidden=false
+  $('entry').hidden=!signedIn()
+  $('account').hidden=signedIn()
+  $('history').hidden=!signedIn()
   $('create').disabled=$('join').disabled=false
   $('feed').replaceChildren()
   message(error)
@@ -60,7 +63,7 @@ function distance(id){
   return Math.hypot(p.x-me.x,p.z-me.z)
 }
 const handlers={
-  connect_error:e=>reset(e.message),
+  connect_error:e=>{if(e.message==='Please log in again.')forget();reset(e.message)},
   disconnect:()=>{if(!ended)reset('Connection lost. Join again.')},
   problem:error=>{if($('waiting').hidden)reset(error);else message(error)},
   lobby(data){
@@ -106,20 +109,48 @@ const handlers={
   saved:ok=>$('saved').textContent=ok?'Match recorded':'Could not save results'
 }
 async function enter(create){
-  if(!$('name').reportValidity())return
   const pin=$('code').value
   if(!create&&!/^\d{4}$/.test(pin))return message('Enter a four-digit code or create a room.')
   sound.unlock()
   $('create').disabled=$('join').disabled=true
   message('Connecting…')
   try{
-    const username=$('name').value.trim()
-    const {token}=await profile(username)
-    localStorage.setItem('astraName',username)
-    socket=connect(token,create?null:pin,handlers)
+    await request('profile')
+    socket=connect(create?null:pin,handlers)
   }catch(e){reset(e.message)}
 }
-$('name').value=localStorage.getItem('astraName')||''
+let signup=false
+function mode(create){
+  signup=create
+  $('submitAccount').textContent=create?'Sign up →':'Log in →'
+  $('switch').textContent=create?'Log in':'Sign up'
+  $('password').autocomplete=create?'new-password':'current-password'
+  $('password').value=''
+  message(create?'Choose a unique username and a password.':'')
+}
+function showRooms({user}){
+  $('player').textContent=user.username
+  $('name').value=user.username
+  mode(false)
+  reset()
+}
+$('switch').onclick=()=>mode(!signup)
+$('account').onsubmit=async e=>{
+  e.preventDefault()
+  $('submitAccount').disabled=$('switch').disabled=true
+  message(signup?'Creating account…':'Logging in…')
+  try{
+    showRooms(await request(signup?'signup':'login',{username:$('name').value,password:$('password').value}))
+  }catch(err){message(err.message)}
+  finally{$('submitAccount').disabled=$('switch').disabled=false}
+}
+$('logout').onclick=async()=>{
+  try{await request('logout',{})}
+  catch(err){message('Logout failed. Check your connection and retry.');return}
+  forget()
+  mode(false)
+  reset('Logged out.')
+}
 const invite=new URLSearchParams(location.search).get('room')
 if(/^\d{4}$/.test(invite))$('code').value=invite
 $('entry').onsubmit=e=>{e.preventDefault();enter(false)}
@@ -135,13 +166,15 @@ $('sound').onclick=()=>{
   $('waves').setAttribute('opacity',muted?0:1)
 }
 $('history').onclick=async()=>{
-  if(!$('name').value.trim())return modal('History','Enter your player name in the lobby to view your matches.')
-  try{historyPanel(await profile($('name').value))}catch(e){message(e.message)}
+  try{historyPanel(await request('profile'))}catch(e){if(!signedIn())reset(e.message);else message(e.message)}
 }
 $('close').onclick=()=>$('modal').close()
 $('keys').onclick=()=>modal('Controls','Click the game to capture your mouse. Esc releases it.\n\nWASD   Move     Shift   Sprint\nSpace   Jump     C   Toggle crouch\nLeft click   Fire     Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal     G   Deploy Gloo Wall\n\nWalk over pickups to collect them. Stay inside the blue circle.')
 $('connection').textContent='Online  /  '+(window.io?'Private rooms':'Offline')
-message('')
+if(signedIn()){
+  $('account').hidden=true
+  request('profile').then(showRooms).catch(e=>{forget();reset(e.message)})
+}else message('')
 setInterval(()=>{if(active())socket.volatile.emit('input',input.read())},1000/HZ)
 
 let last=performance.now()
