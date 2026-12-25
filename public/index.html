@@ -1,14 +1,15 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Astra Island • Battle Royale</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 34'%3E%3Cpath fill='%23ffa438' d='M0 32 19 1h6L12 26h9l-4 6zm22-12 5-10 13 22H29z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/css/styles.css">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
 <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
-<canvas id="vista"></canvas><canvas id="game"></canvas>
+<canvas id="game"></canvas>
 <main id="home">
 <header><b class="brand"><svg width="38" height="34" viewBox="0 0 40 34"><path fill="#ffb327" d="M0 32 19 1h6L12 26h9l-4 6zm22-12 5-10 13 22H29z"/></svg> ASTRA</b>
 <nav><button id="sound" aria-label="Toggle sound"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M3 9h4l5-5v16l-5-5H3z"/><path id="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
@@ -39,6 +40,16 @@
 <canvas id="map" width="320" height="320"></canvas><div id="zone"></div>
 <div id="counts"></div><div id="feed"></div><div id="cross"></div><div id="notice"></div>
 <div id="health"><b id="hp"></b><progress max="100" id="bar"></progress></div>
+<button id="guide" aria-label="Match controls">? &nbsp; Controls</button>
+<div id="hints"><kbd>WASD</kbd> Move　<kbd>Shift</kbd> Run　<kbd>Space</kbd> Jump　<kbd>C</kbd> Crouch　<kbd>?</kbd> Help</div>
+<div id="touch">
+<div id="stick" data-action="move" aria-label="Move"><span></span></div>
+<button data-action="fire" aria-label="Fire"><svg viewBox="0 0 40 40" stroke="currentColor" fill="none" stroke-width="2"><circle cx="20" cy="20" r="13"/><path d="M20 0v13m0 14v13M0 20h13m14 0h13"/></svg>Fire</button>
+<button data-action="aim">Aim</button><button data-action="jump">Jump</button>
+<button data-action="crouch">Crouch</button>
+<button data-action="heal">Heal <span></span></button><button data-action="wall">Wall <span></span></button>
+<div id="slots"><button data-action="0">AR</button><button data-action="1">Shotgun</button><button data-action="2">Sniper</button></div>
+</div>
 <div id="gear"></div><div id="prompt"></div></div>
 <section id="result" hidden><h2 id="title"></h2><p id="score"></p><p id="saved"></p><button class="gold" id="back">Return to lobby</button></section>
 <script type="module" src="/js/main.js"></script>

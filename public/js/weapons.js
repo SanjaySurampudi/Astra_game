@@ -5,12 +5,18 @@ import { guns } from './config.js'
 export const labels=[...guns.map(g=>g.name),'Medkit','Gloo Wall']
 export const colors=[0xffba39,0xff5841,0xbf86ff,0x55ff99,0x55edff]
 const cache=new Map()
-const paint=new T.MeshLambertMaterial({vertexColors:true,flatShading:true})
+const paint=new T.MeshLambertMaterial({vertexColors:true,flatShading:false})
 // Bake rigid components into one vertex-colored draw per moving part.
 export function part(parent,key,blocks,x=0,y=0,z=0){
   if(!cache.has(key)){
     const pieces=blocks.map(([color,w,h,d,a=0,b=0,c=0,rx=0,rz=0])=>{
-      const geo=new T.BoxGeometry(w,h,d)
+      const soft=!key.startsWith('item')&&Math.min(w,h,d)>.09
+      const geo=soft?new T.SphereGeometry(.5,10,7).scale(w*1.16,h*1.16,d*1.16):new T.BoxGeometry(w,h,d)
+      if(soft){
+        const pos=geo.attributes.position
+        const round=v=>Math.sign(v)*Math.abs(v)**.78
+        for(let i=0;i<pos.count;i++)pos.setXYZ(i,w*.54*round(pos.getX(i)*2/w),h*.54*round(pos.getY(i)*2/h),d*.54*round(pos.getZ(i)*2/d))
+      }
       const rgb=new T.Color(color)
       const data=new Float32Array(geo.attributes.position.count*3)
       for(let i=0;i<data.length;i+=3)rgb.toArray(data,i)
@@ -26,7 +32,7 @@ export function part(parent,key,blocks,x=0,y=0,z=0){
 }
 const dark=0x152031, steel=0x48536a
 export function model(parent,type){
-  const accent=colors[type]
+  const accent=type<3?0x695e46:colors[type]
   if(type===3)return part(parent,'kit',[
     [0x087252,.58,.4,.32],[0xffffff,.09,.29,.34],[0xffffff,.3,.09,.34]])
   if(type===4)return part(parent,'grenade',[
@@ -51,12 +57,75 @@ export function controls(canvas,active){
   let yaw=0,pitch=0,fire=false,aim=false,crouch=false,slot
   const listeners=new AbortController()
   function listen(target,event,fn){target.addEventListener(event,fn,{signal:listeners.signal})}
+  const stick=document.getElementById('stick'), pointers=new Map()
+  const pad=document.getElementById('touch')
+  let dx=0,dz=0
+  function toggle(name,value){
+    pad.querySelector('[data-action="'+name+'"]').classList.toggle('on',value)
+  }
+  function center(){
+    dx=dz=0
+    stick.firstElementChild.style.transform=''
+  }
   function clear(){
+    center()
+    pointers.clear()
+    for(const el of pad.querySelectorAll('.on'))el.classList.remove('on')
     held.clear()
     fire=aim=crouch=false
     slot=undefined
     for(const key in actions)delete actions[key]
   }
+  function drag(e){
+    const p=pointers.get(e.pointerId)
+    if(!p)return
+    if(p.action==='move'){
+      const r=stick.getBoundingClientRect(), radius=r.width*.35
+      const x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2
+      const length=Math.max(radius,Math.hypot(x,y))
+      dx=x/length;dz=-y/length
+      stick.firstElementChild.style.transform='translate('+dx*radius+'px,'+(-dz*radius)+'px)'
+    }else if(p.action==='look'||p.action==='fire'){
+      const rate=(aim?.85:2.6)/Math.max(360,Math.min(innerHeight,innerWidth))
+      yaw+=(e.clientX-p.x)*rate
+      pitch=T.MathUtils.clamp(pitch-(e.clientY-p.y)*rate,-1.48,1.48)
+    }
+    p.x=e.clientX;p.y=e.clientY
+  }
+  function release(e){
+    const p=pointers.get(e.pointerId)
+    if(!p)return
+    pointers.delete(e.pointerId)
+    if(p.action==='move')center()
+    if(p.action==='fire')fire=false
+    if(!['look','aim','crouch'].includes(p.action))toggle(p.action,false)
+  }
+  function press(e){
+    if(!active()||e.pointerType==='mouse'&&e.target===canvas)return
+    const el=e.target.closest('[data-action]')||canvas
+    const action=el.dataset.action||'look'
+    if(el===canvas&&e.target!==canvas)return
+    e.preventDefault()
+    document.body.classList.add('mobile')
+    if([...pointers.values()].some(p=>p.action===action))return
+    el.setPointerCapture(e.pointerId)
+    pointers.set(e.pointerId,{action,x:e.clientX,y:e.clientY})
+    if(action==='aim'){aim=!aim;toggle(action,aim)}
+    else if(action==='crouch'){crouch=!crouch;toggle(action,crouch)}
+    else if(action!=='look'){
+      toggle(action,true)
+      if(action==='fire'){fire=true;actions.trigger=true}
+      else if(['wall','heal','jump'].includes(action))actions[action]=true
+      else if(action!=='move')slot=Number(action)
+    }
+    drag(e)
+  }
+  for(const target of [pad,canvas]){
+    listen(target,'pointerdown',press)
+    listen(target,'pointermove',drag)
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(target,event,release)
+  }
+  listen(document,'visibilitychange',clear)
   listen(window,'blur',clear)
   listen(document,'pointerlockchange',clear)
   listen(canvas,'contextmenu',e=>e.preventDefault())
@@ -87,12 +156,12 @@ export function controls(canvas,active){
   })
   listen(window,'keyup',e=>held.delete(e.code))
   return {
-    reset(angle){clear();yaw=angle;pitch=0},
+    clear,reset(angle){clear();yaw=angle;pitch=0},
     view(){return {yaw,pitch,aim}},
     read(){
       const packet={yaw,pitch,aim,fire:fire||!!actions.trigger,crouch,slot,...actions,
-        sprint:held.has('ShiftLeft')||held.has('ShiftRight'),
-        right:held.has('KeyD')-held.has('KeyA'),forward:held.has('KeyW')-held.has('KeyS')}
+        sprint:Math.hypot(dx,dz)>.88||held.has('ShiftLeft')||held.has('ShiftRight'),
+        right:dx+held.has('KeyD')-held.has('KeyA'),forward:dz+held.has('KeyW')-held.has('KeyS')}
       for(const key in actions)delete actions[key]
       slot=undefined
       return packet

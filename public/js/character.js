@@ -2,7 +2,7 @@ import * as T from 'three'
 import { model,part } from './weapons.js'
 import { terrain,ray,box } from './config.js'
 
-const cloth=0x263148, armor=0x40556a, black=0x111b2a, trim=0xff8734, glass=0x5af4ff
+const cloth=0x494b39, armor=0x65634e, black=0x202321, trim=0xc47134, glass=0x293d41
 const down=new T.Vector3(0,-1,0)
 function joint(parent,x=0,y=0,z=0){
   const node=new T.Group()
@@ -22,13 +22,15 @@ export function soldier(scene){
     [cloth,.46,.55,.29,0,.27],[armor,.52,.32,.36,0,.36],
     [black,.47,.1,.34,0,.07],[trim,.11,.09,.36,0,.07],
     [black,.39,.44,.17,0,.32,.23],[armor,.33,.28,.11,0,.31,.31],
-    [trim,.34,.045,.12,0,.36,.32],[glass,.06,.13,.12,0,.25,.32],
+    [trim,.045,.105,.025,.09,.36,.377],[black,.02,.31,.02,-.165,.57,.25],
+    ...[.18,.23,.28,.33].map(h=>[cloth,.3,.028,.02,0,h,.376]),
+    ...[-1,1].flatMap(s=>[[black,.045,.37,.03,s*.106,.3,.383],[armor,.11,.21,.12,s*.22,.2,.2]]),
     ...[-1,1].flatMap(s=>[[black,.07,.38,.4,s*.16,.35],[armor,.13,.14,.1,s*.11,.2,-.2]])
   ])
   const head=part(chest,'helmet',[
     [black,.34,.32,.34,0,.16],[armor,.42,.19,.42,0,.31],
-    [cloth,.34,.055,.35,0,.42],[black,.39,.13,.42,0,.2,-.026],
-    [glass,.32,.069,.025,0,.21,-.242],[trim,.078,.025,.43,0,.41],
+    [cloth,.34,.108,.35,0,.365],[black,.39,.13,.42,0,.2,-.026],
+    [glass,.32,.069,.025,0,.21,-.242],[black,.093,.11,.055,0,.33,-.212],[cloth,.22,.065,.04,0,.29,.212],
     ...[-1,1].map(s=>[armor,.062,.16,.14,s*.2,.17])
   ],0,.55)
   const limbs=[-1,1].map(side=>{
@@ -39,6 +41,10 @@ export function soldier(scene){
     const lower=part(chest,'lower',[[armor,.144,.31,.145,0,-.15],[black,.155,.15,.157,0,-.317]])
     return {side,thigh,shin,upper,lower,shoulder:new T.Vector3(.31*side,.46,0)}
   })
+  const shade=new T.Mesh(new T.CircleGeometry(.48,20),new T.MeshBasicMaterial({color:0x101510,transparent:true,opacity:.36,depthWrite:false}))
+  shade.rotation.x=-Math.PI/2
+  shade.scale.y=.69
+  root.add(shade)
   const grip=joint(chest), weapons=[0,1,2].map(i=>model(grip,i))
   const hand=new T.Vector3(),elbow=new T.Vector3(),dir=new T.Vector3()
   let stride=0,clock=0,run=0,duck=0,ads=0,air=0,death=0,kick=0
@@ -46,6 +52,7 @@ export function soldier(scene){
   function update(p,dt){
     const alive=p.hp>0
     root.position.set(p.x,p.y,p.z)
+    shade.position.y=.022-p.y
     root.rotation.y=-p.yaw
     clock+=dt
     run=damp(run,alive&&p.moving?1:0,15,dt)
@@ -80,7 +87,7 @@ export function soldier(scene){
       segment(lower,elbow,hand,dir)
     }
   }
-  return {root,update,shoot(){kick=1},dispose(){scene.remove(root)}}
+  return {root,update,shoot(){kick=1},dispose(){scene.remove(root);shade.geometry.dispose();shade.material.dispose()}}
 }
 
 export function shoulderCamera(camera){

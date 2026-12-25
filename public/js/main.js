@@ -5,28 +5,23 @@ import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
 import {gameAudio} from './audio.js'
 import {connect,request,signedIn,forget} from './network.js'
-import {$,modal,historyPanel,feed,damage,hud,results,vista} from './ui.js'
+import {$,modal,historyPanel,feed,damage,hud,results} from './ui.js'
 
-const canvas=$('game'),renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true})
+const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&innerWidth<1024
+document.body.classList.toggle('mobile',mobile)
+const canvas=$('game'),renderer=new T.WebGLRenderer({canvas,antialias:!mobile})
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1,.055,500)
-const lobby=new T.Scene(),portrait=new T.PerspectiveCamera(33,1,.05,50)
-const hero=soldier(lobby),light=new T.DirectionalLight(0xffdfbd,3),rim=new T.DirectionalLight(0xff8733,5)
-light.position.set(-3,5,4);rim.position.set(3,2,-3)
-lobby.add(light,rim,new T.HemisphereLight(0xd0f3ff,0x9381bc,1.8))
-portrait.position.set(0,1.1,3.32)
 function resize(){
-  vista()
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.35,Math.sqrt(2400000/(innerWidth*innerHeight))))
+  renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.35:1.5,Math.sqrt((mobile?1000000:2400000)/(innerWidth*innerHeight))))
   renderer.setSize(innerWidth,innerHeight,false)
-  camera.aspect=portrait.aspect=innerWidth/innerHeight
-  portrait.setViewOffset(innerWidth,innerHeight,-innerWidth*.245,0,innerWidth,innerHeight)
+  camera.aspect=innerWidth/innerHeight
   camera.updateProjectionMatrix()
 }
 resize()
 window.addEventListener('resize',resize)
 const sound=gameAudio(),units=new Map(),follow=shoulderCamera(camera)
 let socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
-const active=()=>!!me?.hp&&!ended
+const active=()=>!!me?.hp&&!ended&&!$('modal').open
 const input=controls(canvas,active)
 function message(text){$('message').textContent=text}
 function notice(text){
@@ -44,6 +39,7 @@ function reset(error=''){
   map=effects=state=me=null
   ended=false
   for(const key of ['waiting','hud','result'])$(key).hidden=true
+  canvas.hidden=true
   $('home').hidden=false
   $('entry').hidden=!signedIn()
   $('account').hidden=signedIn()
@@ -77,6 +73,7 @@ const handlers={
   },
   begin(s){
     $('modal').close()
+    canvas.hidden=false
     $('home').hidden=true
     $('hud').hidden=false
     map=arena(scene);effects=tracers(scene)
@@ -98,11 +95,12 @@ const handlers={
   pickup:e=>{if(e.id===me.id)notice('+ '+labels[e.type])},
   kill:e=>{
     feed((e.killer||e.cause)+'  ×  '+e.victim)
-    if(e.victim===me.username)document.exitPointerLock()
+    if(e.victim===me.username)document.exitPointerLock?.()
   },
   end(e){
+    $('modal').close()
     ended=true;sync(e.state)
-    document.exitPointerLock()
+    document.exitPointerLock?.()
     $('hud').hidden=true
     results(me,e.winner,e.results)
   },
@@ -212,7 +210,23 @@ $('history').onclick=async()=>{
   try{historyPanel(await request('profile'))}catch(e){if(!signedIn())reset(e.message);else message(e.message)}
 }
 $('close').onclick=()=>$('modal').close()
-$('keys').onclick=()=>modal('Controls','Click the game to capture your mouse. Esc releases it.\n\nWASD   Move     Shift   Sprint\nSpace   Jump     C   Toggle crouch\nLeft click   Fire     Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal     G   Deploy Gloo Wall\n\nWalk over pickups to collect them. Stay inside the blue circle.')
+function guide(){
+  if($('modal').open){$('modal').close();return}
+  input.clear()
+  document.exitPointerLock?.()
+  const touch=document.body.classList.contains('mobile')
+  const tips=touch?
+    'Left stick   Move • push to edge to sprint\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch   Tap to toggle\nJump   Leap over low obstacles\nHeal / Wall   Use supplies\nWeapon bar   Tap to equip':
+    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Toggle crouch\nLeft click   Shoot      Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal      G   Deploy Gloo Wall'
+  modal('Controls',tips+'\n\nWalk over loot to collect it. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
+}
+$('keys').onclick=$('guide').onclick=guide
+window.addEventListener('keydown',e=>{
+  if(state&&!ended&&!e.repeat&&(e.code==='Slash'||e.key==='?')){
+    e.preventDefault()
+    guide()
+  }
+})
 $('connection').textContent='Online  /  '+(window.io?'Private rooms':'Offline')
 const callback=new URLSearchParams(location.search)
 if(callback.has('code')||callback.has('error')||location.hash.includes('error=')){
@@ -233,18 +247,14 @@ if(callback.has('code')||callback.has('error')||location.hash.includes('error=')
   $('account').hidden=true
   request('profile').then(showRooms).catch(e=>{forget();reset(e.message)})
 }else mode()
-setInterval(()=>{if(active())socket.volatile.emit('input',input.read())},1000/HZ)
+setInterval(()=>{if(me?.hp&&!ended)socket.volatile.emit('input',input.read())},1000/HZ)
 
 let last=performance.now()
 function frame(now){
   requestAnimationFrame(frame)
   const dt=Math.min(.09,(now-last)/1000)
   last=now
-  if(!state){
-    hero.update({x:0,y:0,z:0,hp:100,yaw:Math.PI+.53+.065*Math.sin(now*.0005),pitch:-.35,slot:0},dt)
-    renderer.render(lobby,portrait)
-    return
-  }
+  if(!state)return
   const view=input.view()
   for(const p of state.players){
     const {pose,unit}=units.get(p.id)
