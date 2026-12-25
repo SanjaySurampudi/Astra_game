@@ -197,6 +197,14 @@ export function mobileLayout(input,inMatch){
   $('defaults').onclick=()=>{draft={};apply();choose(selected);$('editTip').textContent='Defaults • save to keep'}
   $('saveLayout').onclick=()=>close(true)
   $('cancelLayout').onclick=()=>close()
+  // A captured drag or range adjustment can suppress the next synthetic click.
+  for(const button of tools.querySelectorAll('button')){
+    button.addEventListener('touchend',event=>{
+      event.preventDefault()
+      const finger=event.changedTouches[0]
+      if(document.elementFromPoint(finger.clientX,finger.clientY)===button)button.click()
+    },{passive:false})
+  }
   for(const id of ['scaleControl','alphaControl'])$(id).oninput=()=>update()
   pad.addEventListener('pointerdown',e=>{
     if(!editing||drag)return
