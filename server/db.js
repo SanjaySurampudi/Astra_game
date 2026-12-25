@@ -32,6 +32,9 @@ export async function initDB() {
       password_hash TEXT NOT NULL
     );
     ALTER TABLE credentials ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE credentials ADD COLUMN IF NOT EXISTS recovery_email text, ADD COLUMN IF NOT EXISTS auth_id uuid;
+    CREATE UNIQUE INDEX IF NOT EXISTS verified_email ON credentials(recovery_email);
+    CREATE UNIQUE INDEX IF NOT EXISTS verified_identity ON credentials(auth_id);
   `)
 }
 
@@ -64,10 +67,36 @@ export async function profile(id) {
     const {user,history}=[...local.values()].find(r=>r.user.id===id)
     return {user,history}
   }
-  const {rows:[user]} = await pool.query('SELECT id,username,total_kills,booyahs,matches_played,created_at FROM users WHERE id=$1',[id])
+  const {rows:[user]} = await pool.query('SELECT id,username,total_kills,booyahs,matches_played,created_at,auth_id IS NOT NULL AS verified FROM users JOIN credentials ON user_id=id WHERE id=$1',[id])
   const {rows:history} = await pool.query(
     'SELECT * FROM matches WHERE user_id=$1 ORDER BY played_at DESC,id DESC LIMIT 10',[user.id])
   return {user,history}
+}
+
+export async function recoveryUser(email){
+  if(!pool)return [...local.values()].find(r=>r.email===email)?.user.id
+  const {rows}=await pool.query('SELECT user_id FROM credentials WHERE recovery_email=$1',[email])
+  return rows[0]?.user_id
+}
+export async function verifyAddress(id,email,uid){
+  if(!pool){
+    const r=[...local.values()].find(r=>r.user.id===id)
+    if(!r||r.uid||await recoveryUser(email))return false
+    Object.assign(r,{uid,email})
+    r.user.verified=true
+    return true
+  }
+  try{
+    return (await pool.query('UPDATE credentials SET recovery_email=$2,auth_id=$3 WHERE user_id=$1 AND auth_id IS NULL',[id,email,uid])).rowCount===1
+  }catch(err){if(err.code==='23505')return false;throw err}
+}
+export async function changePassword(id,email,uid,hash){
+  if(!pool){
+    const r=[...local.values()].find(r=>r.user.id===id&&r.uid===uid&&r.email===email)
+    if(r)r.hash=hash
+    return !!r
+  }
+  return (await pool.query('UPDATE credentials SET password_hash=$4 WHERE user_id=$1 AND recovery_email=$2 AND auth_id=$3',[id,email,uid,hash])).rowCount===1
 }
 
 export async function saveMatch(passcode, results) {

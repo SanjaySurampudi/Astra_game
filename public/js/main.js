@@ -119,36 +119,79 @@ async function enter(create){
     socket=connect(create?null:pin,handlers)
   }catch(e){reset(e.message)}
 }
-let signup=false
-function mode(create){
-  signup=create
-  $('submitAccount').textContent=create?'Sign up →':'Log in →'
-  $('switch').textContent=create?'Log in':'Sign up'
-  $('password').autocomplete=create?'new-password':'current-password'
+let screen='login',resetToken
+function reveal(visible){
+  $('password').type=visible?'text':'password'
+  $('show').textContent=visible?'Hide':'Show'
+  $('show').setAttribute('aria-label',$('show').textContent+' password')
+}
+$('show').onclick=()=>reveal($('password').type==='password')
+function mode(next='login'){
+  screen=next
+  const emailOnly=['forgot','verify-email'].includes(next)
+  const username=['login','signup'].includes(next)
+  $('usernameField').hidden=$('name').disabled=!username
+  $('emailField').hidden=$('email').disabled=!(emailOnly||next==='signup')
+  $('email').required=emailOnly
+  $('email').placeholder=emailOnly?'you@example.com':'Optional • project team only'
+  $('passField').hidden=$('password').disabled=emailOnly
+  $('passLabel').textContent=next==='reset-password'?'New password':'Password'
+  $('forgot').hidden=next!=='login'
+  $('submitAccount').textContent=({login:'Log in →',signup:'Sign up →',forgot:'Send link','verify-email':'Verify email','reset-password':'Set password'})[next]
+  $('switch').textContent=next==='login'?'Sign up':next==='verify-email'?'Cancel':'Log in'
+  $('password').autocomplete=next==='login'?'current-password':'new-password'
+  reveal(false)
   $('password').value=''
-  message(create?'Choose a unique username and a password.':'')
+  $('account').hidden=false
+  $('entry').hidden=true
+  message(emailOnly?'Email delivery is limited to the Supabase project team. Open the link in this browser within 15 minutes.':next==='reset-password'?'Email verified. Choose a new password.':'')
 }
 function showRooms({user}){
   $('player').textContent=user.username
   $('name').value=user.username
-  mode(false)
+  $('linkEmail').hidden=!!user.verified
+  mode()
   reset()
 }
-$('switch').onclick=()=>mode(!signup)
+$('switch').onclick=()=>screen==='verify-email'?reset():mode(screen==='login'?'signup':'login')
+$('forgot').onclick=()=>mode('forgot')
+$('linkEmail').onclick=()=>mode('verify-email')
+async function sendVerification(email){
+  await request('verify-email',{email})
+  reset('Open the verification email here within 15 minutes. Keep this account signed in.')
+}
 $('account').onsubmit=async e=>{
   e.preventDefault()
-  $('submitAccount').disabled=$('switch').disabled=true
-  message(signup?'Creating account…':'Logging in…')
+  $('submitAccount').disabled=$('switch').disabled=$('forgot').disabled=true
+  const email=$('email').value.trim(), password=$('password').value
+  message('Please wait…')
   try{
-    showRooms(await request(signup?'signup':'login',{username:$('name').value,password:$('password').value}))
+    if(screen==='forgot'){
+      await request('forgot',{email})
+      message('If this email is verified, check your inbox and spam. Open the link here within 15 minutes.')
+    }else if(screen==='verify-email'){
+      await sendVerification(email)
+    }else if(screen==='reset-password'){
+      await request(screen,{reset:resetToken,password})
+      resetToken=null
+      forget();mode();reset('Password changed. Log in with your new password.')
+    }else{
+      const verify=screen==='signup'&&email
+      showRooms(await request(screen,{username:$('name').value,password}))
+      if(verify){
+        try{await sendVerification(email)}
+        catch{message('Account created. Email could not be sent. Use Add recovery email to retry.')}
+      }
+    }
   }catch(err){message(err.message)}
-  finally{$('submitAccount').disabled=$('switch').disabled=false}
+  finally{$('submitAccount').disabled=$('switch').disabled=$('forgot').disabled=false}
 }
 $('logout').onclick=async()=>{
   try{await request('logout',{})}
   catch(err){message('Logout failed. Check your connection and retry.');return}
   forget()
-  mode(false)
+  mode()
+  $('email').value=''
   reset('Logged out.')
 }
 const invite=new URLSearchParams(location.search).get('room')
@@ -171,10 +214,25 @@ $('history').onclick=async()=>{
 $('close').onclick=()=>$('modal').close()
 $('keys').onclick=()=>modal('Controls','Click the game to capture your mouse. Esc releases it.\n\nWASD   Move     Shift   Sprint\nSpace   Jump     C   Toggle crouch\nLeft click   Fire     Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal     G   Deploy Gloo Wall\n\nWalk over pickups to collect them. Stay inside the blue circle.')
 $('connection').textContent='Online  /  '+(window.io?'Private rooms':'Offline')
-if(signedIn()){
+const callback=new URLSearchParams(location.search)
+if(callback.has('code')||callback.has('error')||location.hash.includes('error=')){
+  history.replaceState(null,'','/')
+  $('account').hidden=true
+  message('Checking email link…')
+  request('confirm-email',{code:callback.get('code')}).then(async data=>{
+    if(data.reset){
+      resetToken=data.reset
+      mode('reset-password')
+    }else{
+      if(signedIn())showRooms(await request('profile'))
+      else mode()
+      message('Recovery email verified. You can now reset your password.')
+    }
+  }).catch(err=>reset(err.message))
+}else if(signedIn()){
   $('account').hidden=true
   request('profile').then(showRooms).catch(e=>{forget();reset(e.message)})
-}else message('')
+}else mode()
 setInterval(()=>{if(active())socket.volatile.emit('input',input.read())},1000/HZ)
 
 let last=performance.now()
