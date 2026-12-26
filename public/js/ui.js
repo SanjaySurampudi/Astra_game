@@ -1,4 +1,4 @@
-import {guns,terrain,LIMIT,ZONE_SECONDS} from './config.js'
+import {optics,guns,terrain,LIMIT,ZONE_SECONDS} from './config.js'
 import {signedIn,saveSettings,setting} from './network.js'
 export const $=id=>document.getElementById(id)
 export function modal(title,body){
@@ -56,7 +56,7 @@ export function hud(state,p){
   const gun=guns[p.slot],loaded=p.loaded[p.slot]
   const reserve=state.rules.ammo?'∞':p.ammo[p.slot]-loaded
   const supply=loaded+' / '+reserve+(p.reload?'  ·  Reloading '+(p.reload*gun.reload).toFixed(1)+'s':!loaded?'  ·  Empty':'')
-  $('rounds').textContent=gun.name+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
+  $('rounds').textContent=gun.name+(p.sights[p.slot]?' / '+optics[p.sights[p.slot]].name:'')+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
   const label=(document.body.classList.contains('mobile')?'Buy':'B · Buy')+' '+p.credits
   if($('store').textContent!==label)$('store').textContent=label
   $('store').hidden=!state.rules.shop||!p.hp
@@ -256,4 +256,80 @@ export function mobileLayout(input,inMatch){
   window.addEventListener('resize',refresh)
   window.addEventListener('keydown',e=>{if(editing&&e.key==='Escape')close()})
   return {refresh,landscape,close,unlock,blocked:()=>editing||!$('rotate').hidden}
+}
+
+// The lens is drawn only when the optic or viewport changes.
+let lastLens=''
+export function drawLens(id,awm){
+  const el=$('lens')
+  if(!id){
+    if(!el.hidden){el.hidden=true;$('cross').hidden=false}
+    return
+  }
+  const ratio=Math.min(2,devicePixelRatio)
+  const width=Math.round(innerWidth*ratio),height=Math.round(innerHeight*ratio)
+  const key=id+(awm?10:0)
+  if(!el.hidden&&key===lastLens&&el.width===width&&el.height===height)return
+  el.hidden=false
+  $('cross').hidden=true
+  if(key===lastLens&&el.width===width&&el.height===height)return
+  lastLens=key
+  el.width=width;el.height=height
+  const c=el.getContext('2d'),dot=id===1,precision=id===4||awm
+  const r=Math.min(width,height)*(dot?.27:.433)
+  c.translate(width/2,height/2)
+  c.scale(r/300,r/300)
+  const ring=(radius,color,size)=>{
+    c.beginPath();c.arc(0,0,radius,0,2*Math.PI)
+    c.lineWidth=size;c.strokeStyle=color;c.stroke()
+  }
+  const line=(x,y,u,v,size=1.45,color='#101214')=>{
+    c.beginPath();c.moveTo(x,y);c.lineTo(u,v)
+    c.lineWidth=size;c.strokeStyle=color;c.stroke()
+  }
+  if(!dot){
+    c.fillStyle='#040608f7'
+    c.beginPath();c.rect(-width*300/r,-height*300/r,width*600/r,height*600/r)
+    c.arc(0,0,300,0,2*Math.PI);c.fill('evenodd')
+    ring(320,'#191c1e',34)
+    ring(329,'#424647',2)
+    for(let i=0;i<180;i++){
+      c.rotate(Math.PI/90)
+      line(0,317,0,327,4,i%5?'#262a2b':'#575b5b')
+    }
+    ring(308,'#070a0b',14);ring(301,'#62696a',2)
+  }else{
+    ring(304,'#181c20',16);ring(311,'#596268',3)
+  }
+  const glass=c.createRadialGradient(0,0,120,0,0,300)
+  glass.addColorStop(0,'#88bdb904');glass.addColorStop(.73,'#37596116')
+  glass.addColorStop(1,dot?'#0b1c2855':'#030a10cd')
+  c.fillStyle=glass;c.beginPath();c.arc(0,0,300,0,2*Math.PI);c.fill()
+  if(!dot){
+    const weight=Math.max(1.35,300/r)
+    for(let axis=0;axis<4;axis++){
+      c.save();c.rotate(axis*Math.PI/2)
+      line(10,0,300,0,weight)
+      if(axis!==3)line(166,0,300,0,precision?7:11)
+      if(id>=3)for(let j=1;j<=8;j++){
+        const h=j%2?4:9
+        line(j*18,-h,j*18,h,weight)
+      }
+      c.restore()
+    }
+    if(precision){
+      c.font='bold 12px monospace';c.fillStyle='#101214'
+      for(let i=2;i<=8;i+=2){
+        c.fillText(String(i),15,i*18+4)
+        for(let j=1;j<=i/2;j++)for(const sign of [-1,1])c.fillRect(sign*j*36-1.6,i*18-1.6,3.2,3.2)
+      }
+    }else if(id===2)ring(53,'#17191c',4)
+    c.textAlign='center';c.font='bold 13px monospace';c.fillStyle='#e0e6dd'
+    c.fillText((awm?'AWM   /   ':'')+optics[id].name,0,260)
+  }
+  c.shadowBlur=7;c.shadowColor='#fe350e';c.fillStyle='#ff3825'
+  c.beginPath();c.arc(0,0,Math.max(dot?5:2.5,430/r),0,2*Math.PI);c.fill()
+  if(!dot&&precision){
+    line(-8,10,0,1,2.6,'#ee341d');line(0,1,8,10,2.6,'#ee341d')
+  }
 }

@@ -88,7 +88,7 @@ const inRange=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max
 function validSetting([key,value]){
   if(['desktopQuality','mobileQuality'].includes(key))return ['smooth','standard','ultra'].includes(value)
   if(key==='showFPS')return typeof value==='boolean'
-  if(['mouseLook','mouseAim','touchLook','touchAim'].includes(key))
+  if(/^(mouse|touch)(Look|Aim|Dot|2x|4x|8x)$/.test(key))
     return inRange(value,10,250)
   if(!['wide','tall'].includes(key)||!isRecord(value))return false
   return Object.entries(value).every(([name,item])=>

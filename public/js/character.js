@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { model,part } from './weapons.js'
-import { guns,terrain,ray,eyePoint,hitDistances } from './config.js'
+import { guns,optics,terrain,ray,eyePoint,hitDistances } from './config.js'
 
 const cloth=0x777965, armor=0x948b76, black=0x202321, trim=0xc47134, glass=0x293d41
 const flashGeometry=new T.OctahedronGeometry(1)
@@ -197,6 +197,15 @@ export function shoulderCamera(camera){
     const c=Math.cos(yaw),s=Math.sin(yaw)
     eye.copy(eyePoint(p))
     forward.set(s*Math.cos(pitch),Math.sin(pitch),-c*Math.cos(pitch))
+    if(view.sight){
+      // Match the origin and direction of the authoritative shot ray.
+      camera.position.copy(eye)
+      camera.lookAt(target.copy(eye).add(forward))
+      const power=optics[view.sight].power
+      camera.fov=power===1?58:2*Math.atan(Math.tan(35*Math.PI/180)/power)*180/Math.PI
+      camera.updateProjectionMatrix()
+      return false
+    }
     offset.set(c,.65-zoom*.47+(p.flat||0)*.48,s).multiplyScalar(.82-.36*zoom).addScaledVector(forward,-3.45+2.42*zoom-(p.flat||0)*.83*(1-zoom))
     let dist=offset.length(),focus=160
     offset.normalize()
@@ -213,7 +222,7 @@ export function shoulderCamera(camera){
     camera.position.y=Math.max(.16,camera.position.y)
     camera.lookAt(target.copy(eye).addScaledVector(forward,Math.max(.2,focus)))
     pace=T.MathUtils.damp(pace,p.sprint&&p.moving&&!view.aim?1:0,7,dt)
-    camera.fov=70+4*pace-zoom*(guns[p.slot].scope?48:26)
+    camera.fov=70+4*pace-zoom*26
     camera.updateProjectionMatrix()
     return dist>.65
   }

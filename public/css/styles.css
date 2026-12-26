@@ -204,3 +204,26 @@ body:not(.mobile) .wideMode,body:not(.mobile) .customize{display:none}
 #market small{display:block;color:#b9c6ce;font-size:10px;margin-top:5px;letter-spacing:.3px}
 #gear{max-width:49vw;white-space:pre-wrap}
 @media(max-width:440px){#market button{padding:8px;font-size:10px}}
+#lens{inset:0;width:100%;height:100%;pointer-events:none}
+#market strong{grid-column:1/-1;color:#fac183;letter-spacing:.06em;font-size:11px;text-transform:uppercase}
+#market button[data-optic]{padding:7px 10px;border-color:#758990}
+#market button.mounted{opacity:1;border-color:#54cba6;background:#183933;color:#b4f7df}
+#market .mounted small{color:#a8edcb}
+#modal:has(#market:not([hidden])){width:min(94%,620px)}
+#modal:has(#tuning:not([hidden])){width:min(95%,620px)}
+#sliders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+#sliders label{font-size:11px;letter-spacing:.04em}
+#sliders input{width:100%}
+@media(min-width:570px){#market{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:460px){#modal:has(#tuning:not([hidden])){padding:16px}#sliders label{font-size:10px;letter-spacing:0}}
+#lens:not([hidden])~:is(#hints,#gear,#notice){display:none}
+@media(min-aspect-ratio:3/2){
+  #lens:not([hidden])~#rounds{left:auto;right:12px;top:auto;bottom:20px;transform:none}
+  .mobile #lens:not([hidden])~#rounds{top:40px;bottom:auto}
+  .mobile #lens:not([hidden])~#feed{top:66px}
+}
+@media(min-aspect-ratio:5/3) and (max-height:550px){
+  .mobile #lens:not([hidden])~#guide{left:24%;transform:none}
+  .mobile #lens:not([hidden])~#store{left:auto;right:20%}
+  .mobile #lens:not([hidden])~#fps{left:24%;right:auto;top:49px}
+}

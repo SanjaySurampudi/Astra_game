@@ -1,7 +1,7 @@
 import {setting} from './network.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { guns } from './config.js'
+import { guns,optics } from './config.js'
 
 export const labels=[...guns.slice(0,3).map(g=>g.name),'Medkit','Gloo Wall']
 export const colors=[0xffba39,0xff5841,0xbf86ff,0x55ff99,0x55edff]
@@ -111,7 +111,11 @@ export function model(parent,type,held=false){
 }
 
 // One-shot actions are consumed by the next network tick.
-export function controls(canvas,active){
+export function controls(canvas,active,sight){
+  function sensitivity(device){
+    const optic=optics[sight()]
+    return (setting(device+(aim?optic.key:'Look'))??100)/100/(aim?optic.power:1)
+  }
   const held=new Set(), actions={}
   let yaw=0,pitch=0,fire=false,aim=false,crouch=false,prone=false,sprint=false,slot
   const listeners=new AbortController()
@@ -151,7 +155,7 @@ export function controls(canvas,active){
       dx=x/length;dz=-y/length
       stick.firstElementChild.style.transform='translate('+dx*radius+'px,'+(-dz*radius)+'px)'
     }else if(p.action==='look'||p.action==='fire'){
-      const rate=(aim?.85:2.6)*(setting(aim?'touchAim':'touchLook')??100)/100/Math.max(360,Math.min(innerHeight,innerWidth))
+      const rate=(aim?.85:2.6)*sensitivity('touch')/Math.max(360,Math.min(innerHeight,innerWidth))
       yaw+=(e.clientX-p.x)*rate
       pitch=T.MathUtils.clamp(pitch-(e.clientY-p.y)*rate,-1.48,1.48)
     }
@@ -216,7 +220,7 @@ export function controls(canvas,active){
   })
   listen(window,'mousemove',e=>{
     if(!active()||document.pointerLockElement!==canvas)return
-    const rate=(aim?.0011:.0024)*(setting(aim?'mouseAim':'mouseLook')??100)/100
+    const rate=(aim?.0011:.0024)*sensitivity('mouse')
     yaw+=e.movementX*rate
     pitch=T.MathUtils.clamp(pitch-e.movementY*rate,-1.48,1.48)
   })

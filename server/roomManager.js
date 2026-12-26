@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { saveMatch,readRooms,persistRoom } from './db.js'
-import { prices,rounds,HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
+import { optics,prices,rounds,HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
 
 const live=r=>r.players.filter(p=>p.hp>0)
 const clamp=(n,m=1)=>Number.isFinite(n)?Math.max(-m,Math.min(n,m)):0
@@ -258,6 +258,22 @@ export async function manageRooms(io){
       r.rules=next
       lobby(r)
     })
+    socket.on('optic',data=>{
+      const r=current()
+      if(r?.phase!=='playing'||!r.rules.shop)return
+      const p=r.players.find(q=>q.userId===userId)
+      const id=data?.id
+      if(!p?.hp||!Number.isInteger(id)||!optics[id])return
+      if(data.slot!==p.slot)return fail('Weapon changed. Reopen the armory.')
+      const included=id===guns[p.slot].stock||p.unlocks.includes(id)
+      if(!included){
+        if(p.credits<optics[id].price)return fail('Insufficient credits')
+        p.credits-=optics[id].price
+        p.unlocks.push(id)
+      }
+      p.sights[p.slot]=id
+      socket.emit('mounted',id)
+    })
     socket.on('buy',i=>{
       const r=current()
       if(r?.phase!=='playing'||!r.rules.shop||!Number.isInteger(i)||i<0||i>=guns.length)return
@@ -283,7 +299,7 @@ export async function manageRooms(io){
       r.players=online.map(({id,userId,username},i)=>{
         const a=2*Math.PI*i/online.length,yaw=-a
         return {id,userId,username,x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
-          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],credits:1500,ammo:rounds.map((n,i)=>i?0:n),loaded:guns.map(g=>g.mag),reload:0,meds:1,gloo:2,healing:0,nextShot:0}
+          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],unlocks:[0],sights:guns.map(g=>g.stock||0),credits:1500,ammo:rounds.map((n,i)=>i?0:n),loaded:guns.map(g=>g.mag),reload:0,meds:1,gloo:2,healing:0,nextShot:0}
       })
       lobby(r)
       r.channel.emit('begin',snapshot(r))

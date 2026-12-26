@@ -1,11 +1,11 @@
 import * as T from 'three'
-import {HZ,prices,guns,rounds} from './config.js'
+import {optics,HZ,prices,guns,rounds} from './config.js'
 import {arena} from './arena.js'
 import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
 import {gameAudio} from './audio.js'
 import {connect,request,signedIn,forget,setting,saveSettings,loadSettings} from './network.js'
-import {$,modal,historyPanel,feed,damage,hud,results,mobileLayout} from './ui.js'
+import {drawLens,$,modal,historyPanel,feed,damage,hud,results,mobileLayout} from './ui.js'
 
 const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&innerWidth<1024
 document.body.classList.toggle('mobile',mobile)
@@ -51,7 +51,8 @@ window.addEventListener('resize',resize)
 const sound=gameAudio(),units=new Map(),follow=shoulderCamera(camera)
 let seat,roomInfo,socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
 const active=()=>!!me?.hp&&!ended&&!$('modal').open&&!layout.blocked()
-const input=controls(canvas,active)
+const currentSight=()=>me?.hp&&!me.reload&&!me.healing?me.sights[me.slot]:0
+const input=controls(canvas,active,currentSight)
 const layout=mobileLayout(input,()=>!!state&&!ended)
 function message(text){$('message').textContent=text}
 function notice(text){
@@ -60,6 +61,7 @@ function notice(text){
   noticeTimer=setTimeout(()=>$('notice').textContent='',1700)
 }
 function reset(error='',stay=false){
+  drawLens(0,false)
   layout.close()
   layout.unlock()
   $('modal').close()
@@ -185,6 +187,7 @@ const handlers={
     }
     if(e.id===me.id)$('hud').animate([{boxShadow:'inset 0 0 90px #ff3022aa'},{boxShadow:'none'}],260)
   },
+  mounted:id=>{$('modal').close();notice(optics[id].name+' equipped')},
   bought:i=>{$('modal').close();notice(guns[i].name+' equipped')},
   healed:id=>{if(id===me?.id)notice('Medkit applied')},
   pickup:e=>{if(e.id===me?.id)notice('+ '+labels[e.type])},
@@ -331,9 +334,14 @@ function guide(){
   const tips=touch?
     'Left stick   Move • Sprint starts or stops auto-run\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nWeapon bar   Tap to equip • Reload   Refill magazine':
     'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\n1–8   Select weapon      R   Reload\nH   Heal (stay still 3s)      G   Deploy Gloo Wall'
-  modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk near loot to equip it. Use Buy or B for the armory. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
+  modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk near loot to equip it. Buy or B opens the armory. Equip optics on your current weapon, then use Aim or right-click. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
 }
-const sliders={mouseLook:'Mouse camera',mouseAim:'Mouse aim',touchLook:'Touch camera',touchAim:'Touch aim'}
+const sliders={mouseLook:'Mouse camera',touchLook:'Touch camera'}
+for(const optic of optics){
+  const name=optic.key==='Aim'?'aim':optic.name
+  sliders['mouse'+optic.key]='Mouse '+name
+  sliders['touch'+optic.key]='Touch '+name
+}
 for(const [id,name] of Object.entries(sliders)){
   const row=document.createElement('label')
   row.innerHTML=name+'<output></output><input type="range" id="'+id+'" min="10" max="250" step="5">'
@@ -346,14 +354,36 @@ function shop(){
   input.clear()
   document.exitPointerLock?.()
   modal('Armory',me.credits+' credits left this round • Match continues')
-  $('market').replaceChildren()
+  const slot=me.slot
+  const title=document.createElement('strong')
+  title.textContent='Optics  /  '+guns[slot].name+'  ·  '+me.credits+' CR'
+  $('market').replaceChildren(title)
+  for(const [id,optic] of optics.entries()){
+    const button=document.createElement('button')
+    const mounted=me.sights[slot]===id
+    const stock=guns[slot].stock===id
+    const cost=stock||me.unlocks.includes(id)?0:optic.price
+    button.dataset.optic=id
+    button.classList.toggle('mounted',mounted)
+    button.textContent=optic.name
+    const status=document.createElement('small')
+    status.textContent=mounted?'Equipped':cost?cost+' CR':stock?'Included · Equip':'Equip'
+    button.append(status)
+    button.disabled=mounted||cost>me.credits
+    button.onclick=()=>{button.disabled=true;socket.emit('optic',{slot,id})}
+    $('market').append(button)
+  }
+  const heading=document.createElement('strong')
+  heading.textContent='Weapons  /  Purchased optics work across guns this round'
+  $('market').append(heading)
   guns.forEach(({name,mag,damage,pellets},i)=>{
     const owned=me.owned.includes(i)
     const cost=owned?(state.rules.ammo?0:100):prices[i]
     const button=document.createElement('button')
+    button.dataset.gun=i
     button.textContent=name+'  /  '+(owned?cost?'Refill +'+rounds[i]:'Equip':'Buy')+(cost?'  ·  '+cost+' CR':'')
     const stats=document.createElement('small')
-    stats.textContent=mag+' rounds   ·   '+damage+(pellets>1?' × '+pellets:'')+' damage'
+    stats.textContent=mag+' rounds   ·   '+damage+(pellets>1?' × '+pellets:'')+' damage'+(guns[i].stock?' · '+optics[guns[i].stock].name+' included':'')
     button.append(stats)
     button.disabled=cost>me.credits
     button.onclick=()=>{button.disabled=true;socket.emit('buy',i)}
@@ -426,6 +456,8 @@ function frame(now){
   last=now
   if(!state||document.hidden)return
   const view=input.view()
+  view.sight=view.aim&&active()?currentSight():0
+  drawLens(view.sight,me.slot===7)
   for(const p of state.players){
     const {pose,unit}=units.get(p.id)
     const {x,y,z,yaw,flat}=pose
