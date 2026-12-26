@@ -1,5 +1,4 @@
-import {terrain,LIMIT,ZONE_SECONDS} from './config.js'
-import {labels} from './weapons.js'
+import {guns,terrain,LIMIT,ZONE_SECONDS} from './config.js'
 import {signedIn,saveSettings,setting} from './network.js'
 export const $=id=>document.getElementById(id)
 export function modal(title,body){
@@ -54,8 +53,10 @@ export function hud(state,p){
   for(const q of players)if(q.hp&&q!==p)circle(q.x,q.z,2.6,'#ff6947')
   ctx.translate(p.x,p.z);ctx.rotate(p.yaw)
   ctx.fillStyle='#ffdf33';ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(6,6);ctx.lineTo(-6,6);ctx.fill()
-  const supply=state.rules.ammo?'∞':p.ammo[p.slot]
-  $('rounds').textContent=labels[p.slot]+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
+  const gun=guns[p.slot],loaded=p.loaded[p.slot]
+  const reserve=state.rules.ammo?'∞':p.ammo[p.slot]-loaded
+  const supply=loaded+' / '+reserve+(p.reload?'  ·  Reloading '+(p.reload*gun.reload).toFixed(1)+'s':!loaded?'  ·  Empty':'')
+  $('rounds').textContent=gun.name+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
   const label=(document.body.classList.contains('mobile')?'Buy':'B · Buy')+' '+p.credits
   if($('store').textContent!==label)$('store').textContent=label
   $('store').hidden=!state.rules.shop||!p.hp
@@ -70,8 +71,15 @@ export function hud(state,p){
   }
   const mobile=document.body.classList.contains('mobile')
   if(mobile){
+    const list=p.owned
+    const current=list.indexOf(p.slot)
+    const choices=list.length>3?[list[(current+list.length-1)%list.length],p.slot,list[(current+1)%list.length]]:list
+    let index=0
     for(const btn of $('slots').children){
-      const i=Number(btn.dataset.action)
+      const i=choices[index++]
+      const name=i===undefined?'—':guns[i].name
+      if(btn.textContent!==name)btn.textContent=name
+      btn.dataset.action=String(i??-1)
       btn.disabled=!document.body.classList.contains('editing')&&!p.owned.includes(i)
       btn.classList.toggle('selected',p.slot===i)
     }
@@ -79,7 +87,7 @@ export function hud(state,p){
       const el=document.querySelector('[data-action="'+name+'"] span')
       if(el.textContent!==String(num))el.textContent=num
     }
-  }else $('gear').innerText=[0,1,2].map(i=>(i===p.slot?'▶ ':'')+(i+1)+' '+(p.owned.includes(i)?labels[i]:'—')).join('   ')+'\nH  Medkit ×'+p.meds+'     G  Wall ×'+walls
+  }else $('gear').innerText=p.owned.map(i=>(i===p.slot?'▶ ':'')+(i+1)+' '+guns[i].name).join('   ')+'\nR  Reload    H  Medkit ×'+p.meds+'     G  Wall ×'+walls
   const remaining=Math.ceil(ZONE_SECONDS-time%ZONE_SECONDS)
   $('zone').textContent=Math.hypot(p.x,p.z)>radius?'Outside zone':remaining<=10?'Shrinking '+remaining+'s':'Zone in '+(remaining-10)+'s'
   $('prompt').textContent=!p.hp?'Eliminated • Waiting for results':mobile||document.pointerLockElement?'':'Click to capture mouse'

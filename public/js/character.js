@@ -1,8 +1,10 @@
 import * as T from 'three'
 import { model,part } from './weapons.js'
-import { terrain,ray,eyePoint,hitDistances } from './config.js'
+import { guns,terrain,ray,eyePoint,hitDistances } from './config.js'
 
 const cloth=0x777965, armor=0x948b76, black=0x202321, trim=0xc47134, glass=0x293d41
+const flashGeometry=new T.OctahedronGeometry(1)
+const flashPaint=new T.MeshBasicMaterial({color:0xffd077,transparent:true,opacity:.92,depthWrite:false})
 const down=new T.Vector3(0,-1,0)
 function joint(parent,x=0,y=0,z=0){
   const node=new T.Group()
@@ -58,7 +60,10 @@ export function soldier(scene){
   shade.rotation.x=-Math.PI/2
   shade.scale.y=.69
   root.add(shade)
-  const grip=joint(chest), weapons=[0,1,2].map(i=>model(grip,i))
+  const grip=joint(chest), weapons=guns.map((_,i)=>model(grip,i,true))
+  const flash=new T.Mesh(flashGeometry,flashPaint)
+  grip.add(flash)
+  let flashTime=0
   const hand=new T.Vector3(),elbow=new T.Vector3(),dir=new T.Vector3()
   let stride=0,clock=0,run=0,duck=0,ads=0,air=0,death=0,kick=0,lean=0,land=0,lastY=0
   const damp=T.MathUtils.damp
@@ -69,7 +74,7 @@ export function soldier(scene){
     root.rotation.y=-p.yaw
     clock+=dt
     run=damp(run,alive&&p.moving?1:0,15,dt)
-    rush=damp(rush,p.sprint&&p.moving&&alive?1:0,8,dt)
+    rush=damp(rush,p.sprint&&p.moving&&!p.reload&&alive?1:0,8,dt)
     treat=damp(treat,p.healing&&alive?1:0,12,dt)
     const progress=1-(p.healing||0)
     const wind=progress*Math.PI*10
@@ -81,9 +86,26 @@ export function soldier(scene){
     swap=damp(swap,0,9,dt)
     duck=damp(duck,p.crouch?1:0,16,dt)
     air=damp(air,p.y>.01?1:0,22,dt)
-    ads=damp(ads,p.aim?1:0,16,dt)
+    ads=damp(ads,p.aim&&!p.reload?1:0,16,dt)
     death=alive?0:Math.min(1,death+dt*1.7)
-    kick=damp(kick,0,19,dt)
+    const gun=guns[p.slot]
+    const cycle=alive&&p.reload?1-p.reload:0
+    const load=Math.min(1,cycle*5,(1-cycle)*6)
+    const pull=Math.sin(Math.PI*T.MathUtils.clamp((cycle-.16)/.56,0,1))
+    const rack=Math.sin(Math.PI*T.MathUtils.clamp((cycle-.72)/.24,0,1))
+    const shell=gun.pellets>1
+    const insert=shell?Math.abs(Math.sin(cycle*Math.PI*(slot===6?2:3)))*load:pull
+    const {mag,bolt}=weapons[p.slot].userData
+    mag.visible=!shell||load>.3
+    mag.position.set(-.1*insert,-.086-.21*insert,-.155+.1*insert)
+    mag.rotation.x=-.48*insert
+    bolt.position.z=-.09+.084*Math.max(rack,kick*.5)
+    flash.visible=flashTime>0
+    flashTime-=dt
+    flash.position.set(0,.034,-gun.length-.124)
+    flash.scale.set(.071*gun.kick,.061*gun.kick,.155*gun.kick)
+    flash.rotation.z+=.83
+    kick=damp(kick,0,15,dt)
     const low=p.flat||0, upright=1-low
     const speed=Math.hypot(p.vx||0,p.vz||0)
     const strafe=((p.vx||0)*Math.cos(p.yaw)+(p.vz||0)*Math.sin(p.yaw))/Math.max(1,speed)
@@ -115,6 +137,13 @@ export function soldier(scene){
     grip.rotation.z+=drive*(.35+.15*swing)
     grip.rotation.x-=.36*rush+.63*swap
     grip.rotation.y+=.42*rush
+    grip.position.x+=load*.077
+    grip.position.y+=load*.074
+    grip.rotation.x+=.63*load-.13*rack
+    grip.rotation.y+=.39*load
+    grip.rotation.z-=.94*load
+    head.rotation.x-=.28*load
+    chest.rotation.x+=kick*.038
     grip.visible=treat<.32
     kit.visible=treat>.05
     kit.scale.setScalar(treat)
@@ -141,6 +170,11 @@ export function soldier(scene){
       }
       // Release the support hand and pump the arm opposite the driving knee.
       if(side<0)hand.lerp(anchor.set(-.36,.12+.16*swing*swing,-.18-.39*swing),drive*(1-treat))
+      if(side<0&&load){
+        anchor.copy(mag.position)
+        if(rack)anchor.lerp(bolt.position,rack)
+        hand.lerp(anchor.applyQuaternion(grip.quaternion).add(grip.position),load)
+      }
       dir.subVectors(hand,shoulder)
       const bend=Math.sqrt(Math.max(.004,.34**2-dir.lengthSq()/4))
       dir.normalize()
@@ -151,14 +185,14 @@ export function soldier(scene){
       segment(lower,elbow,hand,dir)
     }
   }
-  return {root,update,shoot(){kick=1},dispose(){scene.remove(root);shade.geometry.dispose();shade.material.dispose()}}
+  return {root,update,shoot(i){kick=guns[i].kick;flashTime=.052},dispose(){scene.remove(root);shade.geometry.dispose();shade.material.dispose()}}
 }
 
 export function shoulderCamera(camera){
   const eye=new T.Vector3(),offset=new T.Vector3(),forward=new T.Vector3(),target=new T.Vector3()
   let zoom=0,pace=0
   return (p,view,walls,dt,players=[])=>{
-    zoom=T.MathUtils.damp(zoom,view.aim?1:0,18,dt)
+    zoom=T.MathUtils.damp(zoom,view.aim&&!p.reload?1:0,18,dt)
     const {yaw,pitch}=view
     const c=Math.cos(yaw),s=Math.sin(yaw)
     eye.copy(eyePoint(p))
@@ -179,7 +213,7 @@ export function shoulderCamera(camera){
     camera.position.y=Math.max(.16,camera.position.y)
     camera.lookAt(target.copy(eye).addScaledVector(forward,Math.max(.2,focus)))
     pace=T.MathUtils.damp(pace,p.sprint&&p.moving&&!view.aim?1:0,7,dt)
-    camera.fov=70+4*pace-zoom*(p.slot===2?48:26)
+    camera.fov=70+4*pace-zoom*(guns[p.slot].scope?48:26)
     camera.updateProjectionMatrix()
     return dist>.65
   }

@@ -92,7 +92,7 @@ function validSetting([key,value]){
     return inRange(value,10,250)
   if(!['wide','tall'].includes(key)||!isRecord(value))return false
   return Object.entries(value).every(([name,item])=>
-    ['move','fire','aim','jump','crouch','prone','wall','heal','weapons','sprint'].includes(name)&&
+    ['move','fire','aim','jump','crouch','prone','wall','heal','weapons','sprint','reload'].includes(name)&&
     isRecord(item)&&Object.keys(item).length===4&&inRange(item.x,0,1)&&inRange(item.y,0,1)&&
     inRange(item.size,75,175)&&inRange(item.alpha,30,100))
 }

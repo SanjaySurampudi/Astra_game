@@ -173,7 +173,8 @@ const handlers={
     notice('Last player standing wins')
   },
   state:s=>{if(me&&!ended)sync(s)},
-  shot(e){if(!me)return;units.get(e.id).unit.shoot();effects.add(e);sound.shot(e.slot,distance(e.id))},
+  reload:e=>{if(e.id===me?.id)sound.reload()},
+  shot(e){if(!me)return;units.get(e.id).unit.shoot(e.slot);effects.add(e);sound.shot(e.slot,distance(e.id))},
   wall:e=>me&&sound.wall(distance(e.id)),
   hit(e){
     if(!me)return
@@ -328,8 +329,8 @@ function guide(){
   document.exitPointerLock?.()
   const touch=document.body.classList.contains('mobile')
   const tips=touch?
-    'Left stick   Move • Sprint starts or stops auto-run\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nWeapon bar   Tap to equip':
-    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal (stay still 3s)      G   Deploy Gloo Wall'
+    'Left stick   Move • Sprint starts or stops auto-run\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nWeapon bar   Tap to equip • Reload   Refill magazine':
+    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\n1–8   Select weapon      R   Reload\nH   Heal (stay still 3s)      G   Deploy Gloo Wall'
   modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk near loot to equip it. Use Buy or B for the armory. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
 }
 const sliders={mouseLook:'Mouse camera',mouseAim:'Mouse aim',touchLook:'Touch camera',touchAim:'Touch aim'}
@@ -346,11 +347,14 @@ function shop(){
   document.exitPointerLock?.()
   modal('Armory',me.credits+' credits left this round • Match continues')
   $('market').replaceChildren()
-  guns.forEach(({name},i)=>{
+  guns.forEach(({name,mag,damage,pellets},i)=>{
     const owned=me.owned.includes(i)
     const cost=owned?(state.rules.ammo?0:100):prices[i]
     const button=document.createElement('button')
     button.textContent=name+'  /  '+(owned?cost?'Refill +'+rounds[i]:'Equip':'Buy')+(cost?'  ·  '+cost+' CR':'')
+    const stats=document.createElement('small')
+    stats.textContent=mag+' rounds   ·   '+damage+(pellets>1?' × '+pellets:'')+' damage'
+    button.append(stats)
     button.disabled=cost>me.credits
     button.onclick=()=>{button.disabled=true;socket.emit('buy',i)}
     $('market').append(button)

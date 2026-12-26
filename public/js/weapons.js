@@ -3,7 +3,7 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { guns } from './config.js'
 
-export const labels=[...guns.map(g=>g.name),'Medkit','Gloo Wall']
+export const labels=[...guns.slice(0,3).map(g=>g.name),'Medkit','Gloo Wall']
 export const colors=[0xffba39,0xff5841,0xbf86ff,0x55ff99,0x55edff]
 const cache=new Map()
 // Decode the embedded material atlas once and reuse each tile across matches.
@@ -32,10 +32,10 @@ const paint=new T.MeshLambertMaterial({vertexColors:true,flatShading:false})
 // Bake rigid components into one vertex-colored draw per moving part.
 export function part(parent,key,blocks,x=0,y=0,z=0){
   if(!cache.has(key)){
-    const pieces=blocks.map(([color,w,h,d,a=0,b=0,c=0,rx=0,rz=0])=>{
+    const pieces=blocks.map(([color,w,h,d,a=0,b=0,c=0,rx=0,rz=0,tube=false])=>{
       const soft=!key.startsWith('item')&&Math.min(w,h,d)>.09
-      const geo=soft?new T.SphereGeometry(.5,10,7).scale(w*1.16,h*1.16,d*1.16):new T.BoxGeometry(w,h,d)
-      if(soft){
+      const geo=tube?new T.CylinderGeometry(w/2,h/2,d,12).rotateX(Math.PI/2):soft?new T.SphereGeometry(.5,10,7).scale(w*1.16,h*1.16,d*1.16):new T.BoxGeometry(w,h,d)
+      if(soft&&!tube){
         const pos=geo.attributes.position
         const round=v=>Math.sign(v)*Math.abs(v)**.78
         for(let i=0;i<pos.count;i++)pos.setXYZ(i,w*.54*round(pos.getX(i)*2/w),h*.54*round(pos.getY(i)*2/h),d*.54*round(pos.getZ(i)*2/d))
@@ -54,24 +54,60 @@ export function part(parent,key,blocks,x=0,y=0,z=0){
   return mesh
 }
 const dark=0x152031, steel=0x48536a
-export function model(parent,type){
+export function model(parent,type,held=false){
   const accent=type<3?0x695e46:colors[type]
-  if(type===3)return part(parent,'kit',[
+  if(!held&&type===3)return part(parent,'kit',[
     [0x087252,.58,.4,.32],[0xffffff,.09,.29,.34],[0xffffff,.3,.09,.34]])
-  if(type===4)return part(parent,'grenade',[
+  if(!held&&type===4)return part(parent,'grenade',[
     [dark,.27,.41,.27],[accent,.31,.24,.31],[steel,.17,.12,.17,0,.26]])
-  const length=[.44,.36,.7][type]
+  const g=guns[type],wood=0x854320,gunmetal=0x32393c,rubber=0x151719
+  const ak=type===3,m4=type===4,smg=type===5,lever=type===6,awm=type===7
+  const stock=ak||lever?wood:awm?0x586044:m4?0x79674d:dark
+  const L=g.length,shot=g.pellets>1
+  const tube=(color,d,length,y,z,x=0)=>[color,d,d,length,x,y,z,0,0,true]
   const pieces=[
-    [dark,.096,.15,.38,0,0,-.14],[steel,.08,.11,.22,0,-.02,.14],
-    [dark,.09,.2,.06,0,-.04,.27],[dark,.075,.19,.09,0,-.13,0,.25],
-    [accent,.106,.06,.32,0,.03,-.18],[steel,.054,.054,length,0,.03,-.33-length/2],
-    [dark,.086,.086,.13,0,.03,-.33-length],
-    [accent,.09,.09,.018,0,.03,-.36-length]
+    [gunmetal,.081,.106,.33,0,.003,-.105],
+    [steel,.084,.032,.148,0,.017,-.09],
+    [rubber,.056,.156,.073,0,-.103,.011,-.26],
+    tube(steel,shot?.048:.033,L-.24,.034,-(L+.24)/2),
+    tube(rubber,awm?.078:.052,awm?.14:.062,.034,-L+.02),
+    tube(0x070809,.026,.006,.034,-L-(awm?.053:.014)),
+    [rubber,.086,.144,.032,0,-.026,.298]
   ]
-  if(type===1)pieces.push([dark,.06,.06,.42,0,-.032,-.52],[accent,.1,.09,.24,0,-.066,-.37])
-  else pieces.push([steel,.07,.19,.125,0,-.137,-.15,-.17])
-  if(type===2)pieces.push([dark,.09,.12,.28,0,.126,-.1],[0x45ebff,.074,.08,.29,0,.132,-.1])
-  return part(parent,'item'+type,pieces)
+  if(smg){
+    for(const side of [-1,1])pieces.push([steel,.016,.018,.25,side*.036,-.04,.167])
+    pieces.push(tube(gunmetal,.095,.38,.015,-.122),[rubber,.014,.068,.02,0,.076,-.46])
+  }else{
+    pieces.push([stock,.079,.102,.25,0,-.017,.168,.13],
+      [stock,.088,.083,lever?.22:.26,0,-.003,-.368],
+      [rubber,.056,.024,.24,0,.064,-.116])
+    if(ak||lever)for(let j=0;j<4;j++)pieces.push([0xad6234,.082,.004,.185,0,-.05+j*.018,.177,.13])
+    if(ak)pieces.push(tube(gunmetal,.036,.32,.081,-.39),[rubber,.032,.094,.02,0,.077,-.68])
+    if(m4||type===0){
+      for(let j=0;j<10;j++)pieces.push([gunmetal,.096,.103,.012,0,.009,-.27-j*.024])
+      pieces.push([rubber,.034,.09,.018,0,.072,-.56],[steel,.046,.085,.018,0,.074,-.53,.57],
+        [rubber,.09,.085,.123,0,-.046,.218])
+    }
+    if(shot)pieces.push(tube(gunmetal,.043,.38,-.022,-.436),[wood,.078,.052,.203,0,-.047,-.403])
+    if(lever)pieces.push([steel,.022,.019,.163,0,-.135,-.047],[steel,.02,.105,.02,0,-.09,-.118])
+  }
+  if(g.scope){
+    for(const z of [-.22,-.032])pieces.push([rubber,.063,.09,.045,0,.103,z])
+    pieces.push(tube(rubber,.069,.35,.153,-.12),tube(gunmetal,.105,.123,.153,-.327),
+      tube(rubber,.086,.087,.153,.065),tube(0x326780,.072,.008,.153,.111),
+      [steel,.05,.06,.05,0,.194,-.147],[steel,.105,.022,.025,.058,.032,-.05])
+    if(awm)pieces.push([stock,.093,.075,.315,0,-.025,-.417],[stock,.087,.046,.154,0,.041,.197])
+  }
+  const body=part(parent,'itemBody'+type,pieces)
+  const magazine=shot?[[0xba4324,.036,.036,.079,0,0,0,0,0,true],[0xd5a451,.039,.039,.017,0,0,.04,0,0,true]]:
+    ak?Array.from({length:6},(_,i)=>[gunmetal,.062,.047,.085,0,-i*.031,-.003*i*i,.12*i]):
+    [[rubber,.064,smg?.252:g.scope?.095:.18,smg?.053:.092,0,-.035,0,smg?0:.12],
+     [steel,.067,.014,smg?.056:.097,0,smg?-.16:g.scope?-.08:-.124]]
+  const mag=part(body,'itemMag'+type,magazine,0,-.086,-.155)
+  mag.visible=!shot
+  body.userData.mag=mag
+  body.userData.bolt=part(body,'itemBolt',[[steel,.044,.025,.044]],.05,.043,-.09)
+  return body
 }
 
 // One-shot actions are consumed by the next network tick.
@@ -127,6 +163,7 @@ export function controls(canvas,active){
     pointers.delete(e.pointerId)
     if(p.action==='move')center()
     if(p.action==='fire')fire=false
+    if(Number.isInteger(Number(p.action)))return
     if(!['look','aim','sprint','crouch','prone'].includes(p.action))toggle(p.action,false)
   }
   function press(e){
@@ -151,9 +188,9 @@ export function controls(canvas,active){
     else if(action==='crouch'||action==='prone')stance(action)
     else if(action!=='look'){
       if(action==='heal'||action==='fire'){sprint=false;toggle('sprint',false)}
-      toggle(action,true)
+      if(!Number.isInteger(Number(action)))toggle(action,true)
       if(action==='fire'){fire=true;actions.trigger=true}
-      else if(['wall','heal','jump'].includes(action))actions[action]=true
+      else if(['wall','heal','jump','reload'].includes(action))actions[action]=true
       else if(action!=='move')slot=Number(action)
     }
     drag(e)
@@ -188,10 +225,11 @@ export function controls(canvas,active){
     held.add(e.code)
     if(e.code==='KeyC')stance('crouch')
     if(e.code==='KeyZ')stance('prone')
+    if(e.code==='KeyR')actions.reload=true
     if(e.code==='KeyH')actions.heal=true
     if(e.code==='KeyG')actions.wall=true
     if(e.code==='Space')actions.jump=true
-    if(/^Digit[123]$/.test(e.code))slot=Number(e.code.at(-1))-1
+    if(/^Digit[1-8]$/.test(e.code))slot=Number(e.code.at(-1))-1
   })
   listen(window,'keyup',e=>held.delete(e.code))
   return {
