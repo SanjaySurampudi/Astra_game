@@ -77,7 +77,7 @@ export function model(parent,type){
 // One-shot actions are consumed by the next network tick.
 export function controls(canvas,active){
   const held=new Set(), actions={}
-  let yaw=0,pitch=0,fire=false,aim=false,crouch=false,prone=false,slot
+  let yaw=0,pitch=0,fire=false,aim=false,crouch=false,prone=false,sprint=false,slot
   const listeners=new AbortController()
   function listen(target,event,fn){target.addEventListener(event,fn,{signal:listeners.signal})}
   const stick=document.getElementById('stick'), pointers=new Map()
@@ -87,6 +87,7 @@ export function controls(canvas,active){
     pad.querySelector('[data-action="'+name+'"]').classList.toggle('on',value)
   }
   function stance(kind){
+    sprint=false;toggle('sprint',false)
     prone=kind==='prone'&&!prone
     crouch=kind==='crouch'&&!crouch
     toggle('prone',prone);toggle('crouch',crouch)
@@ -100,7 +101,7 @@ export function controls(canvas,active){
     pointers.clear()
     for(const el of pad.querySelectorAll('.on'))el.classList.remove('on')
     held.clear()
-    fire=aim=crouch=prone=false
+    fire=aim=crouch=prone=sprint=false
     slot=undefined
     for(const key in actions)delete actions[key]
   }
@@ -126,7 +127,7 @@ export function controls(canvas,active){
     pointers.delete(e.pointerId)
     if(p.action==='move')center()
     if(p.action==='fire')fire=false
-    if(!['look','aim','crouch','prone'].includes(p.action))toggle(p.action,false)
+    if(!['look','aim','sprint','crouch','prone'].includes(p.action))toggle(p.action,false)
   }
   function press(e){
     if(!active()||e.pointerType==='mouse'&&e.target===canvas)return
@@ -138,7 +139,15 @@ export function controls(canvas,active){
     if([...pointers.values()].some(p=>p.action===action))return
     el.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId,{action,x:e.clientX,y:e.clientY})
-    if(action==='aim'){aim=!aim;toggle(action,aim)}
+    if(action==='sprint'){
+      const next=!sprint
+      stance(null)
+      aim=false;toggle('aim',false)
+      sprint=next;toggle(action,sprint)
+    }else if(action==='aim'){
+      sprint=false;toggle('sprint',false)
+      aim=!aim;toggle(action,aim)
+    }
     else if(action==='crouch'||action==='prone')stance(action)
     else if(action!=='look'){
       toggle(action,true)
@@ -189,7 +198,7 @@ export function controls(canvas,active){
     view(){return {yaw,pitch,aim}},
     read(){
       const packet={yaw,pitch,aim,fire:fire||!!actions.trigger,crouch,prone,slot,...actions,
-        sprint:Math.hypot(dx,dz)>.88||held.has('ShiftLeft')||held.has('ShiftRight'),
+        sprint:sprint||held.has('ShiftLeft')||held.has('ShiftRight'),
         right:dx+held.has('KeyD')-held.has('KeyA'),forward:dz+held.has('KeyW')-held.has('KeyS')}
       for(const key in actions)delete actions[key]
       slot=undefined

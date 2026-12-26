@@ -30,8 +30,10 @@ export async function request(path,body){
 }
 export function signedIn(){return !!token}
 export function connect(code,handlers){
-  const socket=window.io({auth:{token},reconnection:false,forceNew:true})
-  socket.on('connect',()=>socket.emit('join',code))
+  const socket=window.io({auth:{token},reconnection:true,forceNew:true})
+  let seated=false
+  socket.on('seat',()=>{seated=true})
+  socket.on('connect',()=>socket.emit('join',seated?'resume':code))
   for(const [event,fn] of Object.entries(handlers))socket.on(event,fn)
   return socket
 }

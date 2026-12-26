@@ -1,18 +1,22 @@
 import { randomInt } from 'node:crypto'
-import { saveMatch } from './db.js'
+import { saveMatch,readRooms,persistRoom } from './db.js'
 import { HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
 
 const live=r=>r.players.filter(p=>p.hp>0)
 const clamp=(n,m=1)=>Number.isFinite(n)?Math.max(-m,Math.min(n,m)):0
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
-const roster=r=>r.players.map(({id,username})=>({id,username}))
-const lobby=r=>r.channel.emit('lobby',{code:r.code,players:roster(r)})
+const memberships=new Map()
+export const roomFor=id=>memberships.get(id)?.code
+function lobby(r){
+  const players=r.members.map(({id,username,socket})=>({id,username,online:!!socket?.connected}))
+  r.channel.emit('lobby',{code:r.code,players,phase:r.phase})
+}
 function snapshot(r){
   const players=r.players.map(({input,userId,nextShot,vy,...state})=>state)
   return {players,time:r.time,radius:zoneAt(r.time),walls:r.walls,loot:r.loot.map(l=>l.id)}
 }
 function finish(r){
-  r.phase='ended'
+  r.phase='saving'
   const winner=live(r)[0]
   winner.placement=1
   winner.survival_seconds=Math.floor(r.time)
@@ -22,12 +26,16 @@ function finish(r){
   saveMatch(r.code,results).then(()=>r.channel.emit('saved',true)).catch(err=>{
     console.error('Match save failed',r.code,err.message)
     r.channel.emit('saved',false)
+  }).finally(()=>{
+    if(r.phase==='saving'){r.phase='waiting';lobby(r)}
   })
 }
 function hurt(r,p,amount,killer,head=false,cause='zone'){
   if(!p.hp || r.phase!=='playing')return
   const damage=Math.min(amount,p.hp)
   p.hp-=damage
+  p.healing=0
+  p.lastHit=r.time
   r.channel.emit('hit',{id:p.id,from:killer?.id,damage,head})
   if(p.hp)return
   p.survival_seconds=Math.floor(r.time)
@@ -71,13 +79,24 @@ function move(r,p){
   const u=p.input
   p.yaw=clamp(u.yaw,1e6)
   p.pitch=clamp(u.pitch,1.48)
+  const interrupt=u.fire||u.jump||u.wall||u.aim||Math.hypot(clamp(u.forward),clamp(u.right))>.05
+  if(interrupt)p.healing=0
+  if(u.heal&&p.hp<100&&p.meds&&!p.y&&!interrupt&&!p.healing)p.healing=1
+  u.heal=false
+  if(p.healing){
+    p.healing-=1/(3*HZ)
+    if(p.healing<.0001){
+      p.healing=0;p.meds--;p.hp=Math.min(100,p.hp+45)
+      r.channel.emit('healed',p.id)
+    }
+  }
   p.aim=!!u.aim
   const space=(x,z)=>!terrain.some(b=>overlap(x,z,b))&&!r.walls.some(w=>w.parts.some(b=>overlap(x,z,b)))
   const overlap=(x,z,b)=>b.y<1&&Math.hypot(Math.max(0,Math.abs(x-b.x)-b.w/2),Math.max(0,Math.abs(z-b.z)-b.d/2))<.95
   p.prone=!!u.prone&&!p.y&&space(p.x,p.z)
   p.flat=Math.max(0,Math.min(1,p.flat+(p.prone?1:-1)*3/HZ))
   p.crouch=!!u.crouch && !p.y&&!p.flat
-  p.sprint=!!u.sprint && !p.aim && !p.crouch && !p.flat && !u.fire
+  p.sprint=!p.healing && !!u.sprint && !p.aim && !p.crouch && !p.flat && !u.fire
   p.slot=p.owned.includes(u.slot)?u.slot:p.slot
   if(u.jump&&!p.y&&!p.crouch&&!p.flat)p.vy=6
   u.jump=false
@@ -97,13 +116,11 @@ function move(r,p){
   if(free(p.x,nz)&&(!p.flat||space(p.x,nz)))p.z=nz
   else p.vz=0
   p.moving=Math.hypot(p.vx,p.vz)>.1
-  if(u.heal&&p.meds&&p.hp<100){p.meds--;p.hp=Math.min(100,p.hp+45)}
-  u.heal=false
   if(u.wall&&p.gloo){
     const parts=panels(p.x,p.z,p.yaw)
     if(!live(r).some(q=>blocked(q.x,q.z,q.y,parts)||q.flat&&parts.some(b=>overlap(q.x,q.z,b))) &&
        !parts.some(b=>blocked(b.x,b.z,0,terrain))){
-      p.gloo--
+      p.gloo--;p.lastThrow=r.time
       r.walls.push({id:++r.serial,hp:300,parts})
       r.channel.emit('wall',{id:p.id})
     }
@@ -111,6 +128,7 @@ function move(r,p){
   u.wall=false
   for(const l of r.loot){
     if(distance(p,l)>1.65||p.owned.includes(l.type))continue
+    p.lastPickup=r.time
     if(l.type===3)p.meds++
     else if(l.type===4)p.gloo++
     else {p.owned.push(l.type);p.slot=l.type}
@@ -132,61 +150,137 @@ function tick(r){
   }
   if(r.phase==='playing')r.channel.volatile.emit('state',snapshot(r))
 }
-export function manageRooms(io){
+export async function manageRooms(io){
   const rooms=new Map()
+  function make(code,members=[],banned=[]){
+    const room={code,members,banned,phase:'waiting',players:[],channel:io.to(code)}
+    rooms.set(code,room)
+    for(const m of members)memberships.set(m.userId,room)
+    return room
+  }
+  for(const {code,members,banned} of await readRooms())make(code,members,banned)
+
+  // Serialize roster changes, leaving the simulation independent of DB latency.
+  let changes=Promise.resolve()
   io.on('connection',socket=>{
     const {id:userId,username}=socket.data.user
-    let room,player
     const fail=error=>socket.emit('problem',error)
-    socket.on('join',code=>{
-      if(room)return fail('Leave your current room first')
-      if(code===null){
+    const current=()=>{
+      const r=memberships.get(userId)
+      return r?.members.some(m=>m.socket===socket)?r:null
+    }
+    function command(name,fn){
+      socket.on(name,arg=>{
+        changes=changes.then(()=>socket.connected&&fn(arg)).catch(err=>{
+          console.error('Room update failed',err.message)
+          fail('Room update failed. Please retry.')
+        })
+      })
+    }
+    function attach(r,m){
+      if(!socket.connected)return
+      if(m.socket&&m.socket!==socket)m.socket.disconnect(true)
+      m.socket=socket
+      socket.join(r.code)
+      socket.emit('seat',m.id)
+      lobby(r)
+      if(r.phase==='playing'&&r.players.some(p=>p.id===m.id))socket.emit('begin',snapshot(r))
+    }
+    command('join',async code=>{
+      const existing=memberships.get(userId)
+      if(existing){
+        const m=existing.members.find(m=>m.userId===userId)
+        if(m.socket?.connected&&m.socket!==socket)return fail('Already playing on another device.')
+        return attach(existing,m)
+      }
+      if(code==='resume')return socket.emit('removed','Room membership ended.')
+      const create=code===null
+      if(create){
         if(rooms.size>=10000)return fail('All codes in use')
         do { code=String(randomInt(10000)).padStart(4,'0') } while(rooms.has(code))
-        rooms.set(code,{code,phase:'waiting',players:[],channel:io.to(code)})
       }
-      const r=rooms.get(code)
-      if(!r)return fail('Room not found')
-      if(r.phase!=='waiting'||r.players.length>=24)return fail('Room closed or full')
-      if(r.players.some(p=>p.userId===userId))return fail('Name already in room')
-      room=r
-      player={id:socket.id,userId,username}
-      room.players.push(player)
-      socket.join(code)
-      lobby(room)
+      let r=rooms.get(code)
+      if(!create){
+        if(!r)return fail('Room not found')
+        if(r.banned.includes(userId))return fail('The host banned you from this room.')
+        if(r.phase!=='waiting'||r.members.length>=24)return fail('Match in progress or room full.')
+      }
+      const m={id:socket.id,userId,username}
+      const members=[...(r?.members||[]),m]
+      await persistRoom(code,members,r?.banned||[])
+      if(!r)r=make(code)
+      r.members=members
+      memberships.set(userId,r)
+      attach(r,m)
     })
-    socket.on('start',()=>{
-      if(room?.phase!=='waiting'||room.players[0]!==player)return
-      if(room.players.length<2)return fail('Waiting for another player')
-      Object.assign(room,{phase:'playing',time:0,frame:0,serial:0,walls:[],loot:[...drops]})
-      room.players.forEach((p,i)=>{
-        const a=2*Math.PI*i/room.players.length
-        const yaw=-a
-        Object.assign(p,{x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
-          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],meds:1,gloo:2,nextShot:0})
+    command('start',()=>{
+      const r=current()
+      if(!r||r.phase!=='waiting'||r.members[0].socket!==socket)return
+      const online=r.members.filter(m=>m.socket?.connected)
+      if(online.length<2)return fail('Waiting for another player')
+      Object.assign(r,{phase:'playing',time:0,frame:0,serial:0,walls:[],loot:[...drops]})
+      r.players=online.map(({id,userId,username},i)=>{
+        const a=2*Math.PI*i/online.length,yaw=-a
+        return {id,userId,username,x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
+          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],meds:1,gloo:2,healing:0,nextShot:0}
       })
-      room.channel.emit('begin',snapshot(room))
+      lobby(r)
+      r.channel.emit('begin',snapshot(r))
     })
     socket.on('input',u=>{
-      if(room?.phase!=='playing'||!player.hp||!u||typeof u!=='object')return
+      const r=current()
+      if(r?.phase!=='playing'||!u||typeof u!=='object')return
+      const player=r.players.find(p=>p.userId===userId)
+      if(!player?.hp)return
       for(const key of ['jump','heal','wall','trigger'])u[key]=!!(u[key]||player.input[key])
       if(u.trigger)u.fire=true
       if(u.slot===undefined)u.slot=player.input.slot
       player.input=u
     })
-    function leave(){
-      if(!room)return
-      const r=room
-      socket.leave(r.code)
-      if(r.phase==='waiting'){
-        r.players.splice(r.players.indexOf(player),1)
-        lobby(r)
-      }else if(r.phase==='playing')hurt(r,player,100,null,false,'disconnect')
-      if(!io.sockets.adapter.rooms.has(r.code))rooms.delete(r.code)
-      room=player=null
+    async function remove(ban,id){
+      const r=current()
+      if(!r||ban&&r.members[0].socket!==socket)return
+      const m=r.members.find(member=>ban?member.id===id:member.userId===userId)
+      if(!m||ban&&m===r.members[0])return
+      const members=r.members.filter(other=>other!==m)
+      if(m===r.members[0]){
+        const next=members.findIndex(other=>other.socket?.connected)
+        if(next>0)members.unshift(...members.splice(next,1))
+      }
+      const banned=ban?[...r.banned,m.userId]:r.banned
+      await persistRoom(r.code,members,banned)
+      r.members=members;r.banned=banned
+      memberships.delete(m.userId)
+      m.socket?.leave(r.code)
+      m.socket?.emit('removed',ban?'The host banned you from this room.':'You left the room.')
+      const p=r.players.find(p=>p.userId===m.userId)
+      if(p&&r.phase==='playing')hurt(r,p,100,null,false,ban?'ban':'left')
+      if(!members.length)rooms.delete(r.code)
+      else lobby(r)
     }
-    socket.on('leave',leave)
-    socket.on('disconnect',leave)
+    command('leave',()=>remove(false))
+    command('ban',id=>remove(true,id))
+    command('closeRoom',async()=>{
+      const r=current()
+      if(!r||r.members[0].socket!==socket)return
+      await persistRoom(r.code,[],[])
+      r.phase='closed'
+      rooms.delete(r.code)
+      for(const m of r.members){
+        memberships.delete(m.userId)
+        m.socket?.leave(r.code)
+        m.socket?.emit('removed','Room closed by the host.')
+      }
+    })
+    socket.on('disconnect',()=>{
+      const r=current()
+      if(!r)return
+      const m=r.members.find(m=>m.socket===socket)
+      m.socket=null
+      const p=r.players.find(p=>p.userId===userId)
+      if(p)p.input={yaw:p.yaw,pitch:p.pitch,crouch:p.crouch,prone:p.prone}
+      lobby(r)
+    })
   })
   setInterval(()=>{
     for(const r of rooms.values())if(r.phase==='playing')tick(r)

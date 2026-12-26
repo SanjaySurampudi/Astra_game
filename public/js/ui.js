@@ -3,6 +3,7 @@ import {labels} from './weapons.js'
 import {signedIn,saveSettings,setting} from './network.js'
 export const $=id=>document.getElementById(id)
 export function modal(title,body){
+  $('matchActions').hidden=title!=='Controls'||$('hud').hidden
   $('tuning').hidden=title!=='Sensitivity'
   $('tuneGuide').hidden=title!=='Controls'||!signedIn()
   $('phoneMenu').hidden=title!=='Controls'||!document.body.classList.contains('mobile')
@@ -55,6 +56,11 @@ export function hud(state,p){
   $('counts').textContent=players.filter(q=>q.hp).length+' alive   •   '+p.kills+' kills'
   $('hp').textContent='HP  '+p.hp+' / 100'
   $('bar').value=p.hp
+  $('treatment').hidden=!p.healing
+  if(p.healing){
+    $('treatment').querySelector('progress').value=1-p.healing
+    $('treatment').querySelector('span').textContent='Applying medkit • '+(3*p.healing).toFixed(1)+'s'
+  }
   const mobile=document.body.classList.contains('mobile')
   if(mobile){
     for(const btn of $('slots').children){

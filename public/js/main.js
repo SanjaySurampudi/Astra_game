@@ -20,7 +20,7 @@ function resize(){
 resize()
 window.addEventListener('resize',resize)
 const sound=gameAudio(),units=new Map(),follow=shoulderCamera(camera)
-let socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
+let seat,roomInfo,socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
 const active=()=>!!me?.hp&&!ended&&!$('modal').open&&!layout.blocked()
 const input=controls(canvas,active)
 const layout=mobileLayout(input,()=>!!state&&!ended)
@@ -30,11 +30,14 @@ function notice(text){
   $('notice').textContent=text
   noticeTimer=setTimeout(()=>$('notice').textContent='',1700)
 }
-function reset(error=''){
+function reset(error='',stay=false){
   layout.close()
   layout.unlock()
-  socket?.removeAllListeners().disconnect()
-  socket=null
+  $('modal').close()
+  if(!stay){
+    socket?.removeAllListeners().disconnect()
+    socket=null;roomInfo=null;seat=null
+  }
   document.exitPointerLock?.()
   for(const {unit} of units.values())unit.dispose()
   units.clear()
@@ -50,10 +53,11 @@ function reset(error=''){
   $('create').disabled=$('join').disabled=false
   $('feed').replaceChildren()
   message(error)
+  if(stay&&roomInfo)renderRoom(roomInfo)
 }
 function sync(s){
   state=s
-  me=s.players.find(p=>p.id===socket.id)
+  me=s.players.find(p=>p.id===seat)
   map.sync(s)
   hud(s,me)
 }
@@ -61,20 +65,63 @@ function distance(id){
   const p=state.players.find(q=>q.id===id)
   return Math.hypot(p.x-me.x,p.z-me.z)
 }
+function renderRoom(data){
+  const host=data.players[0]?.id===seat
+  $('entry').hidden=true
+  $('waiting').hidden=false
+  $('pin').textContent=data.code
+  $('roster').replaceChildren()
+  for(const [i,p] of data.players.entries()){
+    const row=document.createElement('div')
+    const name=document.createElement('span')
+    name.textContent=p.username+(i===0?' • Host':'')+(!p.online?' • Offline':'')
+    row.append(name)
+    if(host&&i){
+      const ban=document.createElement('button')
+      ban.textContent='Ban'
+      ban.onclick=()=>{if(confirm('Ban '+p.username+' from this room?'))socket.emit('ban',p.id)}
+      row.append(ban)
+    }
+    $('roster').append(row)
+  }
+  $('closeRoom').hidden=!host
+  $('start').disabled=!host||data.phase!=='waiting'||data.players.filter(p=>p.online).length<2
+  message(data.phase==='playing'?'Round in progress. You’re in the next round.':data.phase==='saving'?'Recording results…':
+    !host?'Waiting for the host…':$('start').disabled?'Waiting for another player…':'')
+}
 const handlers={
-  connect_error:e=>{if(e.message==='Please log in again.')forget();reset(e.message)},
-  disconnect:()=>{if(!ended)reset('Connection lost. Join again.')},
-  problem:error=>{if($('waiting').hidden)reset(error);else message(error)},
+  seat:id=>{seat=id},
+  removed:reason=>reset(reason),
+  connect_error:e=>{
+    if(seat&&e.message==='Already connected in another tab.'){
+      const pending=socket
+      setTimeout(()=>{if(socket===pending&&!pending.connected)pending.connect()},1800)
+      return
+    }
+    if(socket?.active){message('Reconnecting…');return}
+    if(e.message==='Please log in again.')forget()
+    reset(e.message)
+  },
+  disconnect:reason=>{
+    if(reason==='io server disconnect'){forget();reset('Please log in again.');return}
+    input.clear()
+    if(state)notice('Reconnecting…')
+    else message('Reconnecting…')
+  },
+  problem:error=>{
+    if(!seat)reset(error)
+    else if(state)notice(error)
+    else message(error)
+  },
   lobby(data){
     code=data.code
-    $('entry').hidden=true
-    $('waiting').hidden=false
-    $('pin').textContent=code
-    $('roster').textContent=data.players.map((p,i)=>p.username+(i?'':' (host)')).join(' • ')
-    $('start').disabled=data.players[0].id!==socket.id||data.players.length<2
-    message(data.players.length<2?'Share your room link with a friend.':$('start').disabled?'Waiting for the host…':'')
+    roomInfo=data
+    $('endRoom').hidden=data.players[0]?.id!==seat
+    if(state&&!ended&&data.phase==='waiting')reset('',true)
+    else if(!state)renderRoom(data)
   },
   begin(s){
+    if(state)reset('',true)
     layout.close()
     $('modal').close()
     canvas.hidden=false
@@ -86,10 +133,11 @@ const handlers={
     layout.refresh()
     notice('Last player standing wins')
   },
-  state:s=>{if(!ended)sync(s)},
-  shot(e){units.get(e.id).unit.shoot();effects.add(e);sound.shot(e.slot,distance(e.id))},
-  wall:e=>sound.wall(distance(e.id)),
+  state:s=>{if(me&&!ended)sync(s)},
+  shot(e){if(!me)return;units.get(e.id).unit.shoot();effects.add(e);sound.shot(e.slot,distance(e.id))},
+  wall:e=>me&&sound.wall(distance(e.id)),
   hit(e){
+    if(!me)return
     if(e.from===me.id){
       sound.hit(e.head)
       const p=units.get(e.id).pose
@@ -97,12 +145,15 @@ const handlers={
     }
     if(e.id===me.id)$('hud').animate([{boxShadow:'inset 0 0 90px #ff3022aa'},{boxShadow:'none'}],260)
   },
-  pickup:e=>{if(e.id===me.id)notice('+ '+labels[e.type])},
+  healed:id=>{if(id===me?.id)notice('Medkit applied')},
+  pickup:e=>{if(e.id===me?.id)notice('+ '+labels[e.type])},
   kill:e=>{
+    if(!me)return
     feed((e.killer||e.cause)+'  ×  '+e.victim)
     if(e.victim===me.username)document.exitPointerLock?.()
   },
   end(e){
+    if(!me)return
     layout.close()
     layout.unlock()
     $('modal').close()
@@ -152,13 +203,18 @@ function mode(next='login'){
   $('entry').hidden=true
   message(emailOnly?'Email delivery is limited to the Supabase project team. Open the link in this browser within 15 minutes.':next==='reset-password'?'Email verified. Choose a new password.':'')
 }
-function showRooms({user,settings}){
+function showRooms({user,settings,room}){
   loadSettings(settings)
   $('player').textContent=user.username
   $('name').value=user.username
   $('linkEmail').hidden=!!user.verified
   mode()
   reset()
+  if(room){
+    $('entry').hidden=true
+    message('Returning to room '+room+'…')
+    socket=connect('resume',handlers)
+  }
 }
 $('switch').onclick=()=>screen==='verify-email'?reset():mode(screen==='login'?'signup':'login')
 $('forgot').onclick=()=>mode('forgot')
@@ -206,7 +262,14 @@ if(/^\d{4}$/.test(invite))$('code').value=invite
 $('entry').onsubmit=e=>{e.preventDefault();enter(false)}
 $('create').onclick=()=>enter(true)
 $('start').onclick=()=>socket.emit('start')
-$('leave').onclick=$('back').onclick=()=>reset()
+$('leave').onclick=()=>socket.emit('leave')
+$('quitRound').onclick=()=>{
+  if(confirm('Leave this room and forfeit your current round?'))socket.emit('leave')
+}
+$('closeRoom').onclick=$('endRoom').onclick=()=>{
+  if(confirm('Close the room for everyone? Any unfinished round will be cancelled.'))socket.emit('closeRoom')
+}
+$('back').onclick=()=>reset('',true)
 $('copy').onclick=async()=>{
   const link=location.origin+'/?room='+code
   try{await navigator.clipboard.writeText(link);message('Room link copied')}catch{message(link)}
@@ -225,9 +288,9 @@ function guide(){
   document.exitPointerLock?.()
   const touch=document.body.classList.contains('mobile')
   const tips=touch?
-    'Left stick   Move • push to edge to sprint\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal / Wall   Use supplies\nWeapon bar   Tap to equip':
-    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal      G   Deploy Gloo Wall'
-  modal('Controls',tips+'\n\nWalk over loot to collect it. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
+    'Left stick   Move • Sprint toggles fast running\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nWeapon bar   Tap to equip':
+    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal (stay still 3s)      G   Deploy Gloo Wall'
+  modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk over loot to collect it. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
 }
 const sliders={mouseLook:'Mouse camera',mouseAim:'Mouse aim',touchLook:'Touch camera',touchAim:'Touch aim'}
 for(const [id,name] of Object.entries(sliders)){
@@ -288,7 +351,7 @@ if(callback.has('code')||callback.has('error')||location.hash.includes('error=')
   $('account').hidden=true
   request('profile').then(showRooms).catch(e=>{forget();reset(e.message)})
 }else mode()
-setInterval(()=>{if(me?.hp&&!ended)socket.volatile.emit('input',input.read())},1000/HZ)
+setInterval(()=>{if(me?.hp&&!ended&&socket?.connected)socket.volatile.emit('input',input.read())},1000/HZ)
 
 let last=performance.now()
 function frame(now){
@@ -308,7 +371,7 @@ function frame(now){
     pose.z=T.MathUtils.damp(z,p.z,rate,dt)
     pose.yaw=yaw+Math.atan2(Math.sin(p.yaw-yaw),Math.cos(p.yaw-yaw))*(1-Math.exp(-rate*dt))
     if(p===me)Object.assign(pose,view)
-    unit.update(pose,dt)
+    unit.update(pose,dt,state.time)
   }
   const local=units.get(me.id)
   local.unit.root.visible=follow(local.pose,view,state.walls,dt,state.players)

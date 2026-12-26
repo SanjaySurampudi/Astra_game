@@ -20,6 +20,6 @@ app.use((err,req,res,next)=>{
 const server = createServer(app)
 const io = new Server(server,{maxHttpBufferSize:4096})
 io.use(identify)
-manageRooms(io)
+await manageRooms(io)
 const port = process.env.PORT || 3000
 server.listen(port,()=>console.log('Astra Island listening on',port))

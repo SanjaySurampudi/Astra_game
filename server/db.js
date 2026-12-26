@@ -15,6 +15,10 @@ export async function initDB() {
     return console.warn('No DATABASE_URL. Local demo stats reset on restart.')
   }
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS rooms (
+      code varchar(4) PRIMARY KEY, members jsonb NOT NULL, banned jsonb NOT NULL
+    );
+    ALTER TABLE rooms ENABLE ROW LEVEL SECURITY;
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY, username VARCHAR(32) UNIQUE,
       total_kills INT DEFAULT 0, booyahs INT DEFAULT 0,
@@ -37,6 +41,18 @@ export async function initDB() {
     CREATE UNIQUE INDEX IF NOT EXISTS verified_email ON credentials(recovery_email);
     CREATE UNIQUE INDEX IF NOT EXISTS verified_identity ON credentials(auth_id);
   `)
+}
+
+export async function readRooms(){
+  return pool?(await pool.query('SELECT code,members,banned FROM rooms')).rows:[]
+}
+export async function persistRoom(code,members,banned){
+  if(!pool)return
+  if(!members.length)return pool.query('DELETE FROM rooms WHERE code=$1',[code])
+  const list=members.map(({id,userId,username})=>({id,userId,username}))
+  await pool.query(`INSERT INTO rooms(code,members,banned) VALUES($1,$2,$3)
+    ON CONFLICT(code) DO UPDATE SET members=excluded.members,banned=excluded.banned`,
+    [code,JSON.stringify(list),JSON.stringify(banned)])
 }
 
 export async function register(username,hash) {

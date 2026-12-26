@@ -45,6 +45,15 @@ export function soldier(scene){
     const lower=part(chest,'lower',[[armor,.144,.31,.145,0,-.15],[black,.155,.15,.157,0,-.317]])
     return {side,thigh,shin,upper,lower,shoulder:new T.Vector3(.31*side,.46,0)}
   })
+  const kit=part(chest,'trauma-pouch',[
+    [0x35453b,.19,.155,.12],[0x952e23,.16,.132,.125],
+    [0xf6f4e6,.034,.104,.13],[0xf6f4e6,.106,.034,.13]
+  ])
+  const wrap=part(limbs[0].lower,'gauze',[
+    [0xece6d2,.156,.105,.156,0,-.2],[0xc2bca8,.16,.017,.16,0,-.19]
+  ])
+  const anchor=new T.Vector3()
+  let rush=0,treat=0,swap=0,slot
   const shade=new T.Mesh(new T.CircleGeometry(.48,20),new T.MeshBasicMaterial({color:0x101510,transparent:true,opacity:.36,depthWrite:false}))
   shade.rotation.x=-Math.PI/2
   shade.scale.y=.69
@@ -53,13 +62,23 @@ export function soldier(scene){
   const hand=new T.Vector3(),elbow=new T.Vector3(),dir=new T.Vector3()
   let stride=0,clock=0,run=0,duck=0,ads=0,air=0,death=0,kick=0,lean=0,land=0,lastY=0
   const damp=T.MathUtils.damp
-  function update(p,dt){
+  function update(p,dt,time){
     const alive=p.hp>0
     root.position.set(p.x,p.y,p.z)
     shade.position.y=.022-p.y
     root.rotation.y=-p.yaw
     clock+=dt
     run=damp(run,alive&&p.moving?1:0,15,dt)
+    rush=damp(rush,p.sprint&&p.moving&&alive?1:0,8,dt)
+    treat=damp(treat,p.healing&&alive?1:0,12,dt)
+    const progress=1-(p.healing||0)
+    const wind=progress*Math.PI*10
+    const toss=Math.sin(Math.PI*Math.min(1,(time-(p.lastThrow??-1))/.45))
+    const reach=Math.sin(Math.PI*Math.min(1,(time-(p.lastPickup??-1))/.46))
+    const hit=Math.max(0,1-(time-(p.lastHit??-1))/.24)
+    if(slot!==p.slot)swap=1
+    slot=p.slot
+    swap=damp(swap,0,9,dt)
     duck=damp(duck,p.crouch?1:0,16,dt)
     air=damp(air,p.y>.01?1:0,22,dt)
     ads=damp(ads,p.aim?1:0,16,dt)
@@ -77,28 +96,46 @@ export function soldier(scene){
     const swing=Math.sin(stride)*run*(1-air)
     const fall=T.MathUtils.smoothstep(death,0,1)
     const breath=.009*Math.sin(clock*2.5)
-    hips.position.y=T.MathUtils.lerp(.84-.48*duck-.105*land+.03*Math.abs(swing),.216,low)+breath-fall*(.6-.48*duck)*upright
+    hips.position.y=T.MathUtils.lerp(.84-.48*duck-.105*land+(.03+.035*rush)*Math.abs(swing)-.05*reach,.216,low)+breath-fall*(.6-.48*duck)*upright
     hips.position.x=.026*swing
-    hips.rotation.set(-low*1.41,.09*swing,fall*1.54-.055*lean-.03*swing)
+    hips.rotation.set(-low*1.41,(.09+.085*rush)*swing,fall*1.54-.055*lean-.03*swing)
     shade.scale.y=.69+low*1.3
-    chest.rotation.set(-.15*run*upright-.12*duck+.05*low-.14*land,-.16*swing*(1-ads),-.045*lean)
-    head.rotation.x=p.pitch*.56+low*1.26-chest.rotation.x*.55
+    chest.rotation.set(-(.15*run+.17*rush+.21*treat+.3*reach)*upright+.13*hit-.12*duck+.05*low-.14*land,-(.16+.15*rush)*swing*(1-ads)+.23*toss+.12*treat,-.045*lean+.12*hit+.05*rush*swing)
+    head.rotation.y=-.55*chest.rotation.y-.2*treat
+    head.rotation.x=-.53*treat-.24*reach+p.pitch*.56+low*1.26-chest.rotation.x*.55
     grip.position.set(.19-.065*ads,.35+.13*ads-.09*run+.03*swing+low*.19,-.32+.08*kick+.07*swing+low*.52)
     grip.rotation.set(p.pitch-chest.rotation.x+low*1.41+.14*kick-.17*run*upright*(1-ads),.27*run*(1-ads)*upright,-.08)
+    grip.position.y-=.09*rush+.18*swap+.1*toss
+    grip.position.x+=.09*rush*swing
+    grip.rotation.x-=.36*rush+.63*swap
+    grip.rotation.y+=.42*rush
+    grip.visible=treat<.32
+    kit.visible=treat>.05
+    kit.scale.setScalar(treat)
+    kit.position.set(-.27+.16*treat,.11+.24*treat+.038*Math.sin(wind),.31-.78*treat)
+    kit.rotation.z=.29*Math.cos(wind)
+    wrap.visible=treat>.65&&progress>.19
     weapons.forEach((w,i)=>w.visible=i===p.slot)
     for(const {side,thigh,shin,upper,lower,shoulder} of limbs){
       const step=swing*side
       const lift=Math.max(0,Math.cos(stride)*side)*run*(1-air)
-      const flex=.11+lift*(p.sprint?1.1:.65)+.5*land
-      thigh.rotation.x=upright*(step*forward*(p.sprint?.86:.57)*(1-.55*duck)+1.14*duck+flex*.47+air*(side===1?1:.32))+low*(.17+.22*lift)+fall*.45
+      const flex=.11+lift*(.65+.71*rush)+.5*land
+      thigh.rotation.x=upright*(step*forward*(.57+.29*rush)*(1-.55*duck)+1.14*duck+flex*.47+air*(side===1?1:.32))+low*(.17+.22*lift)+fall*.45
       thigh.rotation.z=side*(.045+low*(.2+.24*lift))+step*lean*.51
       shin.rotation.x=-2.18*duck-.84*air-flex*upright-low*(.22+.56*lift)-.85*fall
       // Solve elbow position in chest space with the wrist fixed to the grip.
       hand.set(0,-.075,side===1?0:-.265).applyQuaternion(grip.quaternion).add(grip.position)
+      if(side<0){
+        hand.lerp(anchor.set(.063,.31,-.4),treat)
+        hand.lerp(anchor.set(-.24,.61,-.59),toss)
+      }else{
+        hand.lerp(anchor.set(-.112,.32+.059*Math.sin(wind),-.44+.055*Math.cos(wind)),treat)
+        hand.lerp(anchor.set(.21,-.13,-.26),reach)
+      }
       dir.subVectors(hand,shoulder)
       const bend=Math.sqrt(Math.max(.004,.34**2-dir.lengthSq()/4))
       dir.normalize()
-      elbow.set(side*(.48+.65*low),-1+.76*low,.18+.3*low*step)
+      elbow.set(side*(.48+.65*low+.62*treat+.32*rush),-1+.76*low,.18+.3*low*step)
       elbow.addScaledVector(dir,-elbow.dot(dir)).normalize().multiplyScalar(bend)
       elbow.addScaledVector(shoulder,.5).addScaledVector(hand,.5)
       segment(upper,shoulder,elbow,dir)
@@ -110,7 +147,7 @@ export function soldier(scene){
 
 export function shoulderCamera(camera){
   const eye=new T.Vector3(),offset=new T.Vector3(),forward=new T.Vector3(),target=new T.Vector3()
-  let zoom=0
+  let zoom=0,pace=0
   return (p,view,walls,dt,players=[])=>{
     zoom=T.MathUtils.damp(zoom,view.aim?1:0,18,dt)
     const {yaw,pitch}=view
@@ -132,7 +169,8 @@ export function shoulderCamera(camera){
     camera.position.copy(eye).addScaledVector(offset,Math.max(0,dist))
     camera.position.y=Math.max(.16,camera.position.y)
     camera.lookAt(target.copy(eye).addScaledVector(forward,Math.max(.2,focus)))
-    camera.fov=70-zoom*(p.slot===2?48:26)
+    pace=T.MathUtils.damp(pace,p.sprint&&p.moving&&!view.aim?1:0,7,dt)
+    camera.fov=70+4*pace-zoom*(p.slot===2?48:26)
     camera.updateProjectionMatrix()
     return dist>.65
   }

@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { roomFor } from './roomManager.js'
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { profile, register, credential, recoveryUser, verifyAddress, changePassword, saveSettings } from './db.js'
@@ -74,13 +75,13 @@ routes.post(['/signup','/login'],async(req,res)=>{
     const data=await profile(id)
     const token=random()
     sessions.set(token,{user:data.user,until:Date.now()+12*3600000})
-    res.status(signup?201:200).json({...data,token})
+    res.status(signup?201:200).json({...data,token,room:roomFor(id)})
   }finally{busy--}
 })
 routes.get('/profile',async(req,res)=>{
   const session=sessionFor(bearer(req))
   if(!session)return res.status(401).json({error:'Please log in again.'})
-  res.json(await profile(session.user.id))
+  res.json({...await profile(session.user.id),room:roomFor(session.user.id)})
 })
 const isRecord=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const inRange=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max
@@ -89,7 +90,7 @@ function validSetting([key,value]){
     return inRange(value,10,250)
   if(!['wide','tall'].includes(key)||!isRecord(value))return false
   return Object.entries(value).every(([name,item])=>
-    ['move','fire','aim','jump','crouch','prone','wall','heal','weapons'].includes(name)&&
+    ['move','fire','aim','jump','crouch','prone','wall','heal','weapons','sprint'].includes(name)&&
     isRecord(item)&&Object.keys(item).length===4&&inRange(item.x,0,1)&&inRange(item.y,0,1)&&
     inRange(item.size,75,175)&&inRange(item.alpha,30,100))
 }
