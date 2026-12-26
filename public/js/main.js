@@ -169,7 +169,7 @@ const handlers={
     $('hud').hidden=false
     applyVideo();$('fps').textContent='… FPS'
     map=arena(scene);effects=tracers(scene)
-    for(const p of s.players)units.set(p.id,{unit:soldier(scene),pose:{...p,resetCamera:true}})
+    for(const [i,p] of s.players.entries())units.set(p.id,{unit:soldier(scene,i),pose:{...p,resetCamera:true}})
     sync(s);input.reset(me.yaw)
     layout.refresh()
     notice('Last player standing wins')
@@ -505,7 +505,7 @@ function frame(now){
     pose.z=T.MathUtils.damp(z,p.z,rate,elapsed)
     pose.yaw=yaw+Math.atan2(Math.sin(p.yaw-yaw),Math.cos(p.yaw-yaw))*(1-Math.exp(-rate*elapsed))
     if(p===me)Object.assign(pose,view)
-    unit.update(pose,elapsed,state.time)
+    unit.update(pose,elapsed,state.time,quality===presets.smooth||distance2>1600,distance2>2500)
   }
   const local=units.get(me.id)
   local.unit.root.visible=follow(local.pose,view,state.walls,dt,state.players)

@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js'
 import { model,part } from './weapons.js'
 import { guns,optics,terrain,ray,eyePoint,hitDistances } from './config.js'
 
@@ -13,6 +15,193 @@ function joint(parent,x=0,y=0,z=0){
   return node
 }
 const V=T.Vector3, Q=T.Quaternion, tau=2*Math.PI
+// Vanguard and the three performance clips are from the Mixamo soldier in
+// Three.js r180. Load one shared asset; never block the socket or lobby.
+const sourceURL='https://cdn.jsdelivr.net/gh/mrdoob/three.js@r180/examples/models/gltf/Soldier.glb'
+const channels=[
+  ['Pelvis','Hips'],['Lumbar','Spine1'],['Thorax','Spine2'],['Neck','Neck'],['Head','Head'],
+  ...['Left','Right'].flatMap(side=>[
+    ['Thigh','UpLeg'],['Shin','Leg'],['Foot','Foot'],['UpperArm','Arm'],['Forearm','ForeArm'],['Hand','Hand']
+  ].map(([dst,src])=>[side[0]+dst,side+src]))
+]
+let human
+const srcBone=(scene,name)=>scene.getObjectByName('mixamorig'+name)
+function prepare({scene,animations}){
+  scene.updateMatrixWorld(true)
+  const joints=channels.map(([name,src])=>{
+    const node=srcBone(scene,src)
+    const basis=node.getWorldQuaternion(new Q())
+    // Neutral arms hang down on the gameplay skeleton. The asset binds in a T.
+    if(/Arm|Hand/.test(src))basis.premultiply(new Q().setFromAxisAngle(new V(0,0,1),src.startsWith('Left')?Math.PI/2:-Math.PI/2))
+    return {name,node,basis,undo:basis.clone().invert()}
+  })
+  const parents=[-1,0,1,2,3,0,5,6,2,8,9,0,11,12,2,14,15]
+  // Sample source rotations once in the common neutral frame. This avoids
+  // running a mixer and interpolating finger/scale tracks per remote player.
+  const clips={}
+  const mixer=new T.AnimationMixer(scene)
+  for(const name of ['Idle','Walk','Run']){
+    const clip=T.AnimationClip.findByName(animations,name)
+    const action=mixer.clipAction(clip).play()
+    const count=Math.round(clip.duration*30)
+    const frames=[]
+    for(let i=0;i<count;i++){
+      mixer.setTime(i*clip.duration/count)
+      scene.updateMatrixWorld(true)
+      const world=joints.map(({node,undo})=>node.getWorldQuaternion(new Q()).multiply(undo))
+      const local=world.map((q,j)=>parents[j]<0?q:world[parents[j]].clone().invert().multiply(q))
+      frames.push({local,pos:joints[0].node.getWorldPosition(new V())})
+    }
+    action.stop()
+    clips[name]={frames,duration:clip.duration}
+  }
+  if(!clips.Run.frames.length)throw Error('No captured motion')
+  mixer.stopAllAction()
+  mixer.uncacheRoot(scene)
+  scene.updateMatrixWorld(true)
+  for(const track of T.AnimationClip.findByName(animations,'Idle').tracks){
+    if(!/Hand(Thumb|Middle|Pinky|Index|Ring).*quaternion/.test(track.name))continue
+    const finger=scene.getObjectByName(track.name.split('.')[0])
+    if(!finger)continue
+    finger.quaternion.fromArray(track.values)
+    if(!track.name.includes('Thumb')){
+      const tip=track.name.includes('3.')
+      finger.rotation.z=(tip?.49:1.05)*(track.name.includes('Index')?.68:1)
+    }
+  }
+  scene.traverse(o=>{
+    if(!o.isSkinnedMesh)return
+    o.material.metalness=0
+    o.material.roughness=.78
+    o.material.normalScale?.setScalar(.76)
+    o.material.map.anisotropy=2
+    if(o.name.includes('visor')){
+      o.material.color.set(0x94bacc)
+      o.material.roughness=.25
+    }
+  })
+  const materials=new Map()
+  function finish(source,style,fast){
+    const key=source.uuid+style+fast
+    if(!materials.has(key)){
+      const mat=fast?new T.MeshLambertMaterial({map:source.map}):source.clone()
+      mat.color.copy(source.color)
+      if(source.name.includes('Body'))mat.color.multiply(new T.Color([0xbacebd,0xffe1be,0x97b6d5,0xd5d2ce][style]))
+      materials.set(key,mat)
+    }
+    return materials.get(key)
+  }
+  return {scene,clips,joints,parents,finish}
+}
+export const humanReady=new GLTFLoader().loadAsync(sourceURL).then(data=>{
+  human=prepare(data)
+  return true
+}).catch(err=>{console.warn('Using local soldier rig',err.message);return false})
+
+function outfit(root,bones,style,grip,limbs){
+  const {scene,clips,joints,parents}=human
+  const body=cloneRig(scene)
+  const bound=new Set(),surfaces=[]
+  body.traverse(o=>{
+    if(!o.isSkinnedMesh)return
+    o.boundingSphere=new T.Sphere(new V(0,0,80),170)
+    bound.add(o.skeleton)
+    surfaces.push({mesh:o,standard:human.finish(o.material,style,false),smooth:human.finish(o.material,style,true)})
+  })
+  const links=joints.map(({name,basis},i)=>{
+    const node=srcBone(body,channels[i][1])
+    const parent=node.parent.getWorldQuaternion(new Q())
+    const arm=/Forearm|Hand/.test(name)
+    if(arm)node.position.y*=name.endsWith('Hand')?1.12:1.24
+    // A shoulder and the extra spine joint remain in the authored bind pose.
+    const pre=arm?joints[parents[i]].undo:parent.invert()
+    return {node,driver:bones.find(b=>b.name===name),basis,pre}
+  })
+  // One batched accessory, parented to the animated thorax. The harness,
+  // radio, pull tabs and compression webbing share one cached geometry.
+  const nylon=[0x484c33,0x72583d,0x38404b,0x4a4942][style]
+  const strap=0x252723,canvas=0x68644e,buckle=0x989477
+  const pack=part(links[2].driver,'patrol'+style,[
+    [nylon,.301,.374,.17,0,-.035,.222],
+    [strap,.239,.33,.078,0,-.037,.275],
+    [nylon,.25,.208,.102,0,-.075,.305],
+    [canvas,.233,.082,.082,0,.068,.302],
+    [strap,.111,.046,.014,0,.07,.346],
+    [0xc58b4b,.063,.011,.008,0,.07,.355],
+    [strap,.064,.158,.069,-.15,.008,.23],
+    [0x292f2d,.011,.181,.011,-.151,.164,.232],
+    [nylon,.071,.171,.085,.144,-.06,.218],
+    ...[0,1,2,3].map(j=>[canvas,.222,.016,.012,0,-.141+j*.04,.356]),
+    ...[-1,1].flatMap(d=>[
+      [strap,.021,.286,.012,.074*d,-.033,.364],
+      [buckle,.03,.033,.016,.074*d,-.022,.374],
+      [strap,.019,.015,.02,.074*d,-.021,.38],
+      [nylon,.043,.038,.226,.096*d,.127,.167,.12],
+      [strap,.033,.112,.043,.128*d,-.06,.301]
+    ])
+  ])
+  // Loop playback is independent of the network tick.
+  const idle=clips.Idle
+  const hip=links[0],a=new Q(),b=new Q(),motion=new Q(),center=new V(),offset=new V()
+  const aimRotation=new Q(),aimAngles=new T.Euler(),target=new V()
+  let gait=0,rest=0,weight=0,steady=0
+  root.add(body)
+  function sample(clip,t,index,out){
+    const f=t*clip.frames.length,i=Math.floor(f)
+    const u=clip.frames[i],v=clip.frames[(i+1)%clip.frames.length]
+    return index<0?out.copy(u.pos).lerp(v.pos,f-i):out.slerpQuaternions(u.local[index],v.local[index],f-i)
+  }
+  function animate(p,dt,speed,forward,lean,duck,air,low,fall,land,load,drive,treat,handle){
+    const walkRun=T.MathUtils.smoothstep(speed,2.2,4.9)
+    const moving=T.MathUtils.smoothstep(speed,.05,1.45)
+    const action=1-Math.max(duck,air,low,fall,land,p.pushOff||0)
+    const direction=1-.87*Math.abs(lean)*moving
+    weight=T.MathUtils.damp(weight,Math.max(0,action*direction),17,dt)
+    const pace=T.MathUtils.lerp(1/clips.Walk.duration,1/clips.Run.duration,walkRun)
+    const rate=pace*T.MathUtils.clamp(speed/(1.85+walkRun*3.25),.62,1.49)
+    rest=(rest+dt/idle.duration)%1
+    gait=(gait+1+dt*rate*(forward<-.1?-1:1))%1
+    const base=weight*(1-fall)*(1-air)*(1-low)*(1-duck)
+    for(let i=0;i<links.length;i++){
+      const {driver}=links[i]
+      const arm=i>=8&&i<=10||i>=14
+      const influence=arm?(i<=10?drive*carry[p.slot][3]*(1-load)*(1-treat):0):i===0?.94:i<5?(p.aim?.9:.65):1
+      if(!influence)continue
+      sample(clips.Walk,gait,i,a).slerp(sample(clips.Run,gait,i,b),walkRun)
+      motion.copy(sample(idle,rest,i,b)).slerp(a,moving)
+      driver.quaternion.slerp(motion,influence*base)
+    }
+    sample(clips.Walk,gait,-1,center).lerp(sample(clips.Run,gait,-1,offset),walkRun)
+    sample(idle,rest,-1,offset).lerp(center,moving)
+    const pos=hip.driver.position
+    pos.y=T.MathUtils.lerp(pos.y+.102*(1-low)*(1-fall),offset.y,base)
+    pos.x=T.MathUtils.lerp(pos.x,offset.x,base)
+    pos.z+=offset.z*base
+    // Cancel the captured torso twist at the aiming shoulder, then reach
+    // for both grips again so the muzzle follows the sight line.
+    steady=T.MathUtils.damp(steady,p.aim&&!p.reload&&!treat?1:0,19,dt)
+    if(steady>.002&&!p.reload&&treat<.05){
+      aimRotation.copy(hip.driver.quaternion).multiply(links[1].driver.quaternion)
+        .multiply(links[2].driver.quaternion).invert()
+        .multiply(motion.setFromEuler(aimAngles.set(p.pitch,0,-.04)))
+      grip.quaternion.slerp(aimRotation,steady)
+      for(const {side,upper,lower,palm,shoulder} of limbs){
+        target.set(0,side<0&&handle.visible?-.046:.01,side>0?.02:handle.visible?handle.position.z:-carry[p.slot][2])
+        target.applyQuaternion(grip.quaternion).add(grip.position).sub(shoulder)
+        solve(upper,lower,target,side*.67,-1+.76*low,.18,.287,.27)
+        palm.quaternion.copy(upper.quaternion).multiply(lower.quaternion).invert().multiply(grip.quaternion)
+        palm.rotateX(.24-.9*low)
+      }
+    }
+    hip.node.position.set(pos.x*100,-pos.z*100,pos.y*100)
+    for(const {node,driver,basis,pre} of links)node.quaternion.copy(pre).multiply(driver.quaternion).multiply(basis)
+  }
+  return {animate,detail(fast,distant){
+    pack.visible=!distant
+    for(const entry of surfaces)entry.mesh.material=fast?entry.smooth:entry.standard
+  },dispose(){for(const s of bound)s.dispose()}}
+}
+
 let uniform,material
 // Sew elliptical sections into continuous weighted surfaces. Coordinates are
 // in the bind pose. Each row blends the two bones meeting at that seam.
@@ -170,7 +359,7 @@ const carry=[
   [.314,.17,.32,.82],[.36,.08,.295,.6],[.29,.02,.20,1],
   [.266,.25,.33,.48],[.345,.29,.36,.08]
 ]
-export function soldier(scene){
+export function soldier(scene,style=0){
   const root=joint(scene),bones=[]
   function bone(parent,name,x=0,y=0,z=0){
     const b=new T.Bone()
@@ -196,12 +385,15 @@ export function soldier(scene){
       lock:false,world:new V(),toe:0}
   })
   root.updateMatrixWorld(true)
-  if(!uniform)uniform=tailor(bones,hips,spine,ribs,neck,head,limbs)
-  const skeleton=new T.Skeleton(bones)
-  const skin=new T.SkinnedMesh(uniform,material)
-  root.add(skin)
-  skin.bind(skeleton)
-  skin.boundingSphere=new T.Sphere(new V(0,.74,0),1.58)
+  let detailed,skin,skeleton
+  if(!human){
+    if(!uniform)uniform=tailor(bones,hips,spine,ribs,neck,head,limbs)
+    skeleton=new T.Skeleton(bones)
+    skin=new T.SkinnedMesh(uniform,material)
+    root.add(skin)
+    skin.bind(skeleton)
+    skin.boundingSphere=new T.Sphere(new V(0,.74,0),1.58)
+  }
   const ankle=new V(),local=new V(),inverseHip=new Q(),boot=new Q(),angles=new T.Euler()
   let previousYaw=null,turn=0,heading=0
   const wrapAngle=a=>Math.atan2(Math.sin(a),Math.cos(a))
@@ -225,7 +417,7 @@ export function soldier(scene){
   const hand=new V()
   let stride=0,clock=0,run=0,duck=0,ads=0,air=0,death=0,kick=0,lean=0,land=0,lastY=0
   const damp=T.MathUtils.damp
-  function update(p,dt,time){
+  function update(p,dt,time,fast=false,distant=false){
     const alive=p.hp>0
     root.position.set(p.x,p.y,p.z)
     shade.position.y=.022-p.y
@@ -312,7 +504,7 @@ export function soldier(scene){
     head.rotation.x=-.53*treat-.24*reach+p.pitch*.56+low*.82-bend*.37
     const [height,cant,reachZ,release]=carry[p.slot]
     const pump=Math.sin(tau*(stride+.045))*run*(1-air)
-    grip.position.set(.151-.074*ads+low*(.065+.05*ads),height+(.488-height)*ads-.092*run*(1-ads)+.021*swing+low*.15,-.273+.08*kick+.051*swing+low*.332)
+    grip.position.set(.151-.074*ads+low*(.065+.05*ads),height+(.488-height)*ads-.092*run*(1-ads)+.021*swing+low*.15,-(human?.224:.273)+.08*kick+.051*swing+low*.332)
     grip.rotation.set(p.pitch-bend+low*1.37+.14*kick-.23*run*upright*(1-ads),cant*(1-ads)+.27*drive,-.08)
     grip.position.y-=.09*rush+.18*swap+.1*toss
     grip.position.x+=.06*drive*swing+.042*drive
@@ -371,7 +563,9 @@ export function soldier(scene){
       foot.quaternion.setFromEuler(angles.set(-lift*(.35+.63*rush)-.48*air-.44*low,
         roll-side*(.085+.25*low),side*.67*low,'YXZ')).premultiply(boot)
       // Solve elbow position in chest space with the wrist fixed to the grip.
-      hand.set(0,side<0&&handle.visible?-.128:-.075,side===1?0:handle.visible?handle.position.z:-reachZ).applyQuaternion(grip.quaternion).add(grip.position)
+      if(human)shoulder.set(side*.208,.422,.05)
+      const wrist=human?.085:0
+      hand.set(0,wrist-(side<0&&handle.visible?.128:.075),side===1?.02:handle.visible?handle.position.z:-reachZ).applyQuaternion(grip.quaternion).add(grip.position)
       if(side<0){
         hand.lerp(anchor.set(.063,.31,-.4),treat)
         hand.lerp(anchor.set(-.24,.61,-.59),toss)
@@ -388,13 +582,21 @@ export function soldier(scene){
         hand.lerp(anchor.applyQuaternion(grip.quaternion).add(grip.position),load)
       }
       hand.sub(shoulder)
-      solve(upper,lower,hand,side*(.43+.69*low+.62*treat+.32*rush),-1+.76*low,.18+.3*low*step,.32,.294)
+      solve(upper,lower,hand,side*(.43+.69*low+.62*treat+.32*rush),-1+.76*low,.18+.3*low*step,human?.287:.32,human?.27:.294)
       palm.quaternion.copy(upper.quaternion).multiply(lower.quaternion).invert().multiply(grip.quaternion)
       palm.rotateX(.24-.9*low)
     }
+    if(human&&!detailed){
+      detailed=outfit(root,bones,style%4,grip,limbs)
+      skin?.removeFromParent()
+      skeleton?.dispose()
+      skeleton=null
+    }
+    detailed?.detail(fast,distant)
+    detailed?.animate(p,dt,speed,forward,lean,duck,air,low,fall,land,load,drive,treat,handle)
     lastY=p.y
   }
-  return {root,update,shoot(i,mods){kick=guns[i].kick*(mods&2?.7:1);flashTime=mods&1?0:.052},dispose(){scene.remove(root);skeleton.dispose();shade.geometry.dispose();shade.material.dispose()}}
+  return {root,update,shoot(i,mods){kick=guns[i].kick*(mods&2?.7:1);flashTime=mods&1?0:.052},dispose(){scene.remove(root);skeleton?.dispose();detailed?.dispose();shade.geometry.dispose();shade.material.dispose()}}
 }
 
 export function shoulderCamera(camera){
