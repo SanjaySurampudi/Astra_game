@@ -169,14 +169,17 @@ const handlers={
     $('hud').hidden=false
     applyVideo();$('fps').textContent='… FPS'
     map=arena(scene);effects=tracers(scene)
-    for(const p of s.players)units.set(p.id,{unit:soldier(scene),pose:{...p}})
+    for(const p of s.players)units.set(p.id,{unit:soldier(scene),pose:{...p,resetCamera:true}})
     sync(s);input.reset(me.yaw)
     layout.refresh()
     notice('Last player standing wins')
   },
   state:s=>{if(me&&!ended)sync(s)},
   reload:e=>{if(e.id===me?.id)sound.reload()},
-  shot(e){if(!me)return;units.get(e.id).unit.shoot(e.slot,e.mods);effects.add(e);sound.shot(e.slot,distance(e.id),e.mods&1)},
+  shot(e){if(!me)return
+    const actor=units.get(e.id)
+    if(e.id===me.id)actor.pose.cameraKick=guns[e.slot].kick*(e.mods&2?.7:1)
+    actor.unit.shoot(e.slot,e.mods);effects.add(e);sound.shot(e.slot,distance(e.id),e.mods&1)},
   wall:e=>me&&sound.wall(distance(e.id)),
   hit(e){
     if(!me)return
@@ -485,17 +488,24 @@ function frame(now){
   view.sight=view.aim&&active()?currentSight():0
   drawLens(view.sight,me.slot===7)
   for(const p of state.players){
-    const {pose,unit}=units.get(p.id)
+    const actor=units.get(p.id)
+    const {pose,unit}=actor
+    // Keep nearby animations at display rate. Distant rigs update at 15 or 24 Hz.
+    const distance2=(p.x-me.x)**2+(p.z-me.z)**2
+    actor.elapsed=(actor.elapsed||0)+dt
+    if(distance2>900&&actor.elapsed<(distance2>3600?1/15:1/24))continue
+    const elapsed=actor.elapsed
+    actor.elapsed=0
     const {x,y,z,yaw,flat}=pose
     Object.assign(pose,p)
-    const rate=p===me?32:17
-    pose.flat=T.MathUtils.damp(flat||0,p.flat||0,28,dt)
-    pose.x=T.MathUtils.damp(x,p.x,rate,dt)
-    pose.y=T.MathUtils.damp(y,p.y,rate,dt)
-    pose.z=T.MathUtils.damp(z,p.z,rate,dt)
-    pose.yaw=yaw+Math.atan2(Math.sin(p.yaw-yaw),Math.cos(p.yaw-yaw))*(1-Math.exp(-rate*dt))
+    const rate=p===me?24:16
+    pose.flat=T.MathUtils.damp(flat||0,p.flat||0,28,elapsed)
+    pose.x=T.MathUtils.damp(x,p.x,rate,elapsed)
+    pose.y=T.MathUtils.damp(y,p.y,rate,elapsed)
+    pose.z=T.MathUtils.damp(z,p.z,rate,elapsed)
+    pose.yaw=yaw+Math.atan2(Math.sin(p.yaw-yaw),Math.cos(p.yaw-yaw))*(1-Math.exp(-rate*elapsed))
     if(p===me)Object.assign(pose,view)
-    unit.update(pose,dt,state.time)
+    unit.update(pose,elapsed,state.time)
   }
   const local=units.get(me.id)
   local.unit.root.visible=follow(local.pose,view,state.walls,dt,state.players)

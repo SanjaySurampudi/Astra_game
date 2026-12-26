@@ -115,9 +115,7 @@ function move(r,p){
   p.crouch=!!u.crouch && !p.y&&!p.flat
   p.sprint=!p.healing && !!u.sprint && !p.aim && !p.crouch && !p.flat && !u.fire
   if(p.owned.includes(u.slot))equip(p,u.slot)
-  if(p.healing||u.wall)p.reload=0
-  else if(u.reload)startReload(r,p)
-  u.reload=false
+  if(p.healing||u.wall){p.reload=0;u.reload=false}
   if(p.reload){
     const i=p.slot,g=guns[i]
     p.reload=Math.max(0,p.reload-1/(HZ*g.reload))
@@ -127,7 +125,11 @@ function move(r,p){
     }
   }
   delete u.slot
-  if(u.jump&&!p.y&&!p.crouch&&!p.flat)p.vy=6
+  if(u.jump&&!p.y&&!p.crouch&&!p.flat&&!p.pushOff)p.pushOff=1
+  if(p.pushOff){
+    if(p.crouch||p.flat||p.healing)p.pushOff=0
+    else if((p.pushOff-=.25)<=0){p.pushOff=0;p.vy=6}
+  }
   u.jump=false
   p.vy-=17/HZ
   p.y=Math.max(0,p.y+p.vy/HZ)
@@ -136,7 +138,9 @@ function move(r,p){
   const speed=(p.flat?1.35:p.crouch||p.aim?CROUCH:p.sprint?SPRINT:SPEED)/Math.max(1,length)
   const s=Math.sin(p.yaw), c=Math.cos(p.yaw)
   const free=(a,b)=>Math.hypot(a,b)<LIMIT&&!blocked(a,b,p.y,terrain)&&!r.walls.some(w=>blocked(a,b,p.y,w.parts))
-  const gain=1-Math.exp(-(p.y?4:length?14:23)/HZ)
+  const reversing=(x*c+z*s)*p.vx+(x*s-z*c)*p.vz<0
+  const response=p.y?3.4:!length?17:reversing?11:p.sprint?7.2:10.5
+  const gain=1-Math.exp(-response/HZ)
   p.vx+=((x*c+z*s)*speed-p.vx)*gain
   p.vz+=((x*s-z*c)*speed-p.vz)*gain
   const nx=p.x+p.vx/HZ,nz=p.z+p.vz/HZ
@@ -182,6 +186,10 @@ function tick(r){
     if(r.frame%HZ===0 && (zoneAt(r.time)===0||Math.hypot(p.x,p.z)>zoneAt(r.time)))
       hurt(r,p,5+Math.floor(r.time/45)*3)
     if(p.hp&&p.input.fire&&r.phase==='playing')fire(r,p)
+    // A trigger and reload may arrive together. Spend the shot before
+    // checking whether the magazine needs refilling.
+    if(p.hp&&p.input.reload&&r.phase==='playing')startReload(r,p)
+    p.input.reload=false
     p.input.trigger=false
   }
   if(r.phase==='playing')r.channel.volatile.emit('state',snapshot(r))
