@@ -18,6 +18,7 @@ export async function initDB() {
     CREATE TABLE IF NOT EXISTS rooms (
       code varchar(4) PRIMARY KEY, members jsonb NOT NULL, banned jsonb NOT NULL
     );
+    ALTER TABLE rooms ADD COLUMN IF NOT EXISTS rules jsonb NOT NULL DEFAULT '{}'::jsonb;
     ALTER TABLE rooms ENABLE ROW LEVEL SECURITY;
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY, username VARCHAR(32) UNIQUE,
@@ -44,15 +45,15 @@ export async function initDB() {
 }
 
 export async function readRooms(){
-  return pool?(await pool.query('SELECT code,members,banned FROM rooms')).rows:[]
+  return pool?(await pool.query('SELECT code,members,banned,rules FROM rooms')).rows:[]
 }
-export async function persistRoom(code,members,banned){
+export async function persistRoom(code,members,banned,rules={}){
   if(!pool)return
   if(!members.length)return pool.query('DELETE FROM rooms WHERE code=$1',[code])
   const list=members.map(({id,userId,username})=>({id,userId,username}))
-  await pool.query(`INSERT INTO rooms(code,members,banned) VALUES($1,$2,$3)
-    ON CONFLICT(code) DO UPDATE SET members=excluded.members,banned=excluded.banned`,
-    [code,JSON.stringify(list),JSON.stringify(banned)])
+  await pool.query(`INSERT INTO rooms(code,members,banned,rules) VALUES($1,$2,$3,$4)
+    ON CONFLICT(code) DO UPDATE SET members=excluded.members,banned=excluded.banned,rules=excluded.rules`,
+    [code,JSON.stringify(list),JSON.stringify(banned),JSON.stringify(rules)])
 }
 
 export async function register(username,hash) {

@@ -92,12 +92,16 @@ export function soldier(scene){
     if(lastY>0&&!p.y)land=1
     lastY=p.y
     land=damp(land,0,10,dt)
-    stride+=dt*(low?4.8:6+speed*1.12)*run
+    // Match the stride rate to ground speed and compress on foot contact.
+    stride+=dt*(low?4.8:5.8+speed*.98)*run
+    const phase=Math.cos(stride)*run*(1-air)
+    const drive=rush*(1-air)*(1-ads)*upright
+    const contact=drive*Math.abs(phase)
     const swing=Math.sin(stride)*run*(1-air)
     const fall=T.MathUtils.smoothstep(death,0,1)
     const breath=.009*Math.sin(clock*2.5)
-    hips.position.y=T.MathUtils.lerp(.84-.48*duck-.105*land+(.03+.035*rush)*Math.abs(swing)-.05*reach,.216,low)+breath-fall*(.6-.48*duck)*upright
-    hips.position.x=.026*swing
+    hips.position.y=T.MathUtils.lerp(.84-.48*duck-.105*land+(.03+.035*rush)*Math.abs(swing)-.05*reach-.048*contact,.216,low)+breath-fall*(.6-.48*duck)*upright
+    hips.position.x=.026*swing+.025*phase*drive
     hips.rotation.set(-low*1.41,(.09+.085*rush)*swing,fall*1.54-.055*lean-.03*swing)
     shade.scale.y=.69+low*1.3
     chest.rotation.set(-(.15*run+.17*rush+.21*treat+.3*reach)*upright+.13*hit-.12*duck+.05*low-.14*land,-(.16+.15*rush)*swing*(1-ads)+.23*toss+.12*treat,-.045*lean+.12*hit+.05*rush*swing)
@@ -106,7 +110,9 @@ export function soldier(scene){
     grip.position.set(.19-.065*ads,.35+.13*ads-.09*run+.03*swing+low*.19,-.32+.08*kick+.07*swing+low*.52)
     grip.rotation.set(p.pitch-chest.rotation.x+low*1.41+.14*kick-.17*run*upright*(1-ads),.27*run*(1-ads)*upright,-.08)
     grip.position.y-=.09*rush+.18*swap+.1*toss
-    grip.position.x+=.09*rush*swing
+    grip.position.x+=.09*rush*swing-.055*drive
+    grip.position.z+=.08*drive*phase
+    grip.rotation.z+=drive*(.35+.15*swing)
     grip.rotation.x-=.36*rush+.63*swap
     grip.rotation.y+=.42*rush
     grip.visible=treat<.32
@@ -118,9 +124,10 @@ export function soldier(scene){
     weapons.forEach((w,i)=>w.visible=i===p.slot)
     for(const {side,thigh,shin,upper,lower,shoulder} of limbs){
       const step=swing*side
-      const lift=Math.max(0,Math.cos(stride)*side)*run*(1-air)
-      const flex=.11+lift*(.65+.71*rush)+.5*land
-      thigh.rotation.x=upright*(step*forward*(.57+.29*rush)*(1-.55*duck)+1.14*duck+flex*.47+air*(side===1?1:.32))+low*(.17+.22*lift)+fall*.45
+      const lift=Math.max(0,phase*side)
+      const recovery=lift*lift*drive
+      const flex=.11+lift*(.65+.37*rush)+.59*recovery+.5*land
+      thigh.rotation.x=upright*(step*forward*(.57+.29*rush)*(1-.55*duck)+1.14*duck+flex*.47+.24*recovery+air*(side===1?1:.32))+low*(.17+.22*lift)+fall*.45
       thigh.rotation.z=side*(.045+low*(.2+.24*lift))+step*lean*.51
       shin.rotation.x=-2.18*duck-.84*air-flex*upright-low*(.22+.56*lift)-.85*fall
       // Solve elbow position in chest space with the wrist fixed to the grip.
@@ -132,6 +139,8 @@ export function soldier(scene){
         hand.lerp(anchor.set(-.112,.32+.059*Math.sin(wind),-.44+.055*Math.cos(wind)),treat)
         hand.lerp(anchor.set(.21,-.13,-.26),reach)
       }
+      // Release the support hand and pump the arm opposite the driving knee.
+      if(side<0)hand.lerp(anchor.set(-.36,.12+.16*swing*swing,-.18-.39*swing),drive*(1-treat))
       dir.subVectors(hand,shoulder)
       const bend=Math.sqrt(Math.max(.004,.34**2-dir.lengthSq()/4))
       dir.normalize()

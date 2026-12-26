@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {HZ} from './config.js'
+import {HZ,prices,guns,rounds} from './config.js'
 import {arena} from './arena.js'
 import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
@@ -9,10 +9,39 @@ import {$,modal,historyPanel,feed,damage,hud,results,mobileLayout} from './ui.js
 
 const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&innerWidth<1024
 document.body.classList.toggle('mobile',mobile)
-const canvas=$('game'),renderer=new T.WebGLRenderer({canvas,antialias:!mobile})
+const canvas=$('game'),renderer=new T.WebGLRenderer({canvas,antialias:false,powerPreference:"high-performance"})
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1,.055,500)
+const qualityKey=mobile?'mobileQuality':'desktopQuality'
+const defaultQuality=mobile?'smooth':'standard'
+const presets={
+  smooth:{pixels:mobile?480000:920000,range:34,dpr:1},
+  standard:{pixels:mobile?880000:1600000,range:58,dpr:1.35},
+  ultra:{pixels:mobile?1600000:3100000,range:105,dpr:2}
+}
+let quality=presets[defaultQuality],scale=1,frames=0,sample=0,slow=0,fast=0
+function applyVideo(){
+  quality=presets[setting(qualityKey)||defaultQuality]
+  $('fps').hidden=setting('showFPS')===false
+  scale=1;frames=sample=slow=fast=0
+  resize()
+}
+function measure(now){
+  if(!sample){sample=now;return}
+  frames++
+  if(now-sample<1000)return
+  const fps=Math.round(1000*frames/(now-sample))
+  $('fps').textContent=fps+' FPS'
+  frames=0;sample=now
+  slow=fps<49?slow+1:0
+  fast=fps>=58?fast+1:0
+  if(slow>=3&&scale>.73||fast>=7&&scale<1){
+    scale=Math.max(.73,Math.min(1,scale+(slow?-.09:.09)))
+    slow=fast=0
+    resize()
+  }
+}
 function resize(){
-  renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.35:1.5,Math.sqrt((mobile?1000000:2400000)/(innerWidth*innerHeight))))
+  renderer.setPixelRatio(scale*Math.min(devicePixelRatio,quality.dpr,Math.sqrt(quality.pixels/(innerWidth*innerHeight))))
   renderer.setSize(innerWidth,innerHeight,false)
   camera.aspect=innerWidth/innerHeight
   camera.updateProjectionMatrix()
@@ -55,11 +84,17 @@ function reset(error='',stay=false){
   message(error)
   if(stay&&roomInfo)renderRoom(roomInfo)
 }
+let nextHud=0
 function sync(s){
+  if(!state)nextHud=0
   state=s
   me=s.players.find(p=>p.id===seat)
   map.sync(s)
-  hud(s,me)
+  // Redraw the radar and HUD at 15 Hz while retaining 30 Hz world snapshots.
+  if(me&&(ended||s.time>=nextHud)){
+    hud(s,me)
+    nextHud=s.time+1/15-.001
+  }
 }
 function distance(id){
   const p=state.players.find(q=>q.id===id)
@@ -84,6 +119,8 @@ function renderRoom(data){
     }
     $('roster').append(row)
   }
+  $('rules').disabled=!host||data.phase!=='waiting'
+  for(const key of ['walls','ammo','shop'])$(key).checked=data.rules[key]
   $('closeRoom').hidden=!host
   $('start').disabled=!host||data.phase!=='waiting'||data.players.filter(p=>p.online).length<2
   message(data.phase==='playing'?'Round in progress. You’re in the next round.':data.phase==='saving'?'Recording results…':
@@ -109,6 +146,7 @@ const handlers={
     else message('Reconnecting…')
   },
   problem:error=>{
+    if($('modal').open&&!$('market').hidden){$('modal').close();notice(error);return}
     if(!seat)reset(error)
     else if(state)notice(error)
     else message(error)
@@ -127,6 +165,7 @@ const handlers={
     canvas.hidden=false
     $('home').hidden=true
     $('hud').hidden=false
+    applyVideo();$('fps').textContent='… FPS'
     map=arena(scene);effects=tracers(scene)
     for(const p of s.players)units.set(p.id,{unit:soldier(scene),pose:{...p}})
     sync(s);input.reset(me.yaw)
@@ -145,6 +184,7 @@ const handlers={
     }
     if(e.id===me.id)$('hud').animate([{boxShadow:'inset 0 0 90px #ff3022aa'},{boxShadow:'none'}],260)
   },
+  bought:i=>{$('modal').close();notice(guns[i].name+' equipped')},
   healed:id=>{if(id===me?.id)notice('Medkit applied')},
   pickup:e=>{if(e.id===me?.id)notice('+ '+labels[e.type])},
   kill:e=>{
@@ -288,9 +328,9 @@ function guide(){
   document.exitPointerLock?.()
   const touch=document.body.classList.contains('mobile')
   const tips=touch?
-    'Left stick   Move • Sprint toggles fast running\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nWeapon bar   Tap to equip':
+    'Left stick   Move • Sprint starts or stops auto-run\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nWeapon bar   Tap to equip':
     'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\n1 / 2 / 3   Select weapon\nH   Heal (stay still 3s)      G   Deploy Gloo Wall'
-  modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk over loot to collect it. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
+  modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk near loot to equip it. Use Buy or B for the armory. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
 }
 const sliders={mouseLook:'Mouse camera',mouseAim:'Mouse aim',touchLook:'Touch camera',touchAim:'Touch aim'}
 for(const [id,name] of Object.entries(sliders)){
@@ -299,7 +339,27 @@ for(const [id,name] of Object.entries(sliders)){
   $('sliders').append(row)
   $(id).oninput=()=>row.querySelector('output').value=$(id).value+'%'
 }
+$('rules').onchange=()=>socket.emit('rules',{walls:$('walls').checked,ammo:$('ammo').checked,shop:$('shop').checked})
+function shop(){
+  if(!active()||!state.rules.shop)return
+  input.clear()
+  document.exitPointerLock?.()
+  modal('Armory',me.credits+' credits left this round • Match continues')
+  $('market').replaceChildren()
+  guns.forEach(({name},i)=>{
+    const owned=me.owned.includes(i)
+    const cost=owned?(state.rules.ammo?0:100):prices[i]
+    const button=document.createElement('button')
+    button.textContent=name+'  /  '+(owned?cost?'Refill +'+rounds[i]:'Equip':'Buy')+(cost?'  ·  '+cost+' CR':'')
+    button.disabled=cost>me.credits
+    button.onclick=()=>{button.disabled=true;socket.emit('buy',i)}
+    $('market').append(button)
+  })
+}
+$('store').onclick=shop
 function setSliders(defaults){
+  $('quality').value=defaults?defaultQuality:setting(qualityKey)||defaultQuality
+  $('showFPS').checked=defaults||setting('showFPS')!==false
   for(const id of Object.keys(sliders)){
     $(id).value=defaults?100:setting(id)??100
     $(id).oninput()
@@ -307,8 +367,8 @@ function setSliders(defaults){
 }
 $('tune').onclick=$('tuneGuide').onclick=()=>{
   setSliders(false)
-  $('tuneStatus').textContent='100% is the default. Settings follow your account.'
-  modal('Sensitivity','')
+  $('tuneStatus').textContent='Smooth reduces GPU load. Ultra increases resolution and loot visibility. Settings follow your account.'
+  modal('Graphics & sensitivity','')
 }
 $('standard').onclick=()=>setSliders(true)
 $('tuning').onsubmit=async e=>{
@@ -316,9 +376,10 @@ $('tuning').onsubmit=async e=>{
   $('saveTune').disabled=true
   $('tuneStatus').textContent='Saving…'
   try{
-    const changes={}
+    const changes={[qualityKey]:$('quality').value,showFPS:$('showFPS').checked}
     for(const id of Object.keys(sliders))if(Number($(id).value)!==(setting(id)??100))changes[id]=Number($(id).value)
     await saveSettings(changes)
+    applyVideo()
     $('tuneStatus').textContent='Saved to your account.'
     layout.refresh()
   }catch(err){$('tuneStatus').textContent=err.message}
@@ -326,6 +387,7 @@ $('tuning').onsubmit=async e=>{
 }
 $('keys').onclick=$('guide').onclick=guide
 window.addEventListener('keydown',e=>{
+  if(e.code==='KeyB'&&!e.repeat)shop()
   if(state&&!ended&&!layout.blocked()&&!e.repeat&&(e.code==='Slash'||e.key==='?')){
     e.preventDefault()
     guide()
@@ -358,7 +420,7 @@ function frame(now){
   requestAnimationFrame(frame)
   const dt=Math.min(.09,(now-last)/1000)
   last=now
-  if(!state)return
+  if(!state||document.hidden)return
   const view=input.view()
   for(const p of state.players){
     const {pose,unit}=units.get(p.id)
@@ -376,7 +438,8 @@ function frame(now){
   const local=units.get(me.id)
   local.unit.root.visible=follow(local.pose,view,state.walls,dt,state.players)
   effects.update(dt)
-  map.update(state.time,state.radius)
+  map.update(state.time,state.radius,me,quality.range)
+  if(!ended)measure(now)
   if(!ended)sound.update(me,state.radius,state.time)
   renderer.render(scene,camera)
 }

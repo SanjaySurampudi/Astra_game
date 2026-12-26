@@ -192,13 +192,13 @@ export function arena(scene){
     light.position.y=.63
     group.add(light)
     world.add(group)
-    return {group,item}
+    return {group,item,present:true}
   })
   const shields=new Map()
   const ice=new T.MeshLambertMaterial({color:0x65daff,emissive:0x104684})
   function sync(state){
     const present=new Set(state.loot)
-    pickups.forEach(({group},i)=>group.visible=present.has(i))
+    pickups.forEach((pickup,i)=>pickup.present=present.has(i))
     for(const [id,mesh] of shields)if(!state.walls.some(w=>w.id===id)){
       world.remove(mesh);mesh.dispose();shields.delete(id)
     }
@@ -223,11 +223,13 @@ export function arena(scene){
       }
     }
   }
-  function update(t,radius){
+  function update(t,radius,player,range){
     dome.scale.setScalar(Math.max(.01,radius))
     ring.scale.set(radius,.68,radius)
     ring.material.opacity=.64+.25*Math.sin(5*t)
-    pickups.forEach(({item,group},i)=>{
+    pickups.forEach(({item,group,present},i)=>{
+      const dx=group.position.x-player.x,dz=group.position.z-player.z
+      group.visible=present&&dx*dx+dz*dz<range*range
       if(group.visible){item.position.y=.67+.09*Math.sin(t*3+i);item.rotation.y=t*1.4+i}
     })
   }

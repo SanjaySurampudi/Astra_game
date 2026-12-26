@@ -182,3 +182,19 @@ body:not(.mobile) .wideMode,body:not(.mobile) .customize{display:none}
 #roster>div,#matchActions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0}
 #roster button,#matchActions button{padding:7px 12px;font-size:12px;min-height:32px}
 #roster button,#endRoom,#closeRoom{color:#ffb29b}
+#rules,#video{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:10px 0;padding:10px;background:#111c24dc;border:1px solid #ffffff36}
+#rules legend{color:#ffbe71;font-size:12px;letter-spacing:1px}
+#rules label,#video label{display:flex;align-items:center;gap:6px;margin:0;font-size:11px;letter-spacing:.4px;cursor:pointer}
+#rules input,#video input{width:17px;height:17px;margin:0;accent-color:#ffa450}
+#quality{padding:7px;color:white;background:#202c33;border:1px solid #ffffff54}
+#market{display:grid;gap:8px;margin-bottom:12px}
+#market button{text-align:left;border-left:3px solid #ffac58}
+#store,#rounds,#fps{background:#101a20dc;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;padding:6px 10px}
+#store{pointer-events:auto;top:16px;left:calc(50% + 76px);min-height:34px;color:#ffc575;z-index:4}
+#fps{top:20px;right:calc(50% + 76px);color:#a6edcb}
+#rounds{left:50%;transform:translateX(-50%);top:56px}
+.mobile #store{top:9px;left:calc(50% + 54px)}
+.mobile #fps{top:13px;right:calc(50% + 54px)}
+.mobile #rounds{top:46px}
+.mobile #fps,.mobile #rounds,.mobile #store{font-size:10px;padding:5px 7px}
+@media(max-width:550px){.mobile #fps{top:55px;right:10px}.mobile #store{top:82px;left:auto;right:10px}}

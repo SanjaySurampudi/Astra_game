@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { saveMatch,readRooms,persistRoom } from './db.js'
-import { HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
+import { prices,rounds,HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
 
 const live=r=>r.players.filter(p=>p.hp>0)
 const clamp=(n,m=1)=>Number.isFinite(n)?Math.max(-m,Math.min(n,m)):0
@@ -9,11 +9,11 @@ const memberships=new Map()
 export const roomFor=id=>memberships.get(id)?.code
 function lobby(r){
   const players=r.members.map(({id,username,socket})=>({id,username,online:!!socket?.connected}))
-  r.channel.emit('lobby',{code:r.code,players,phase:r.phase})
+  r.channel.emit('lobby',{code:r.code,players,rules:r.rules,phase:r.phase})
 }
 function snapshot(r){
   const players=r.players.map(({input,userId,nextShot,vy,...state})=>state)
-  return {players,time:r.time,radius:zoneAt(r.time),walls:r.walls,loot:r.loot.map(l=>l.id)}
+  return {players,rules:r.rules,time:r.time,radius:zoneAt(r.time),walls:r.walls,loot:r.loot.map(l=>l.id)}
 }
 function finish(r){
   r.phase='saving'
@@ -47,6 +47,10 @@ function hurt(r,p,amount,killer,head=false,cause='zone'){
 function fire(r,p){
   const g=guns[p.slot]
   if(!p.owned.includes(p.slot)||r.time<p.nextShot)return
+  if(!r.rules.ammo){
+    if(!p.ammo[p.slot])return
+    p.ammo[p.slot]--
+  }
   p.nextShot=r.time+g.interval/1000
   const origin=eyePoint(p)
   const jitter=()=>g.spread*(p.aim?.55:1)*(Math.random()*2-1)
@@ -97,7 +101,8 @@ function move(r,p){
   p.flat=Math.max(0,Math.min(1,p.flat+(p.prone?1:-1)*3/HZ))
   p.crouch=!!u.crouch && !p.y&&!p.flat
   p.sprint=!p.healing && !!u.sprint && !p.aim && !p.crouch && !p.flat && !u.fire
-  p.slot=p.owned.includes(u.slot)?u.slot:p.slot
+  if(p.owned.includes(u.slot))p.slot=u.slot
+  delete u.slot
   if(u.jump&&!p.y&&!p.crouch&&!p.flat)p.vy=6
   u.jump=false
   p.vy-=17/HZ
@@ -116,22 +121,29 @@ function move(r,p){
   if(free(p.x,nz)&&(!p.flat||space(p.x,nz)))p.z=nz
   else p.vz=0
   p.moving=Math.hypot(p.vx,p.vz)>.1
-  if(u.wall&&p.gloo){
+  if(u.wall&&(p.gloo||r.rules.walls)&&r.time>=(p.wallReady||0)){
     const parts=panels(p.x,p.z,p.yaw)
     if(!live(r).some(q=>blocked(q.x,q.z,q.y,parts)||q.flat&&parts.some(b=>overlap(q.x,q.z,b))) &&
        !parts.some(b=>blocked(b.x,b.z,0,terrain))){
-      p.gloo--;p.lastThrow=r.time
+      if(!r.rules.walls)p.gloo--
+      p.wallReady=r.time+.45
+      p.lastThrow=r.time
+      if(r.walls.length>=48)r.walls.shift()
       r.walls.push({id:++r.serial,hp:300,parts})
       r.channel.emit('wall',{id:p.id})
     }
   }
   u.wall=false
   for(const l of r.loot){
-    if(distance(p,l)>1.65||p.owned.includes(l.type))continue
+    if(Math.abs(p.x-l.x)>2.35||distance(p,l)>2.35||p.y>1.4)continue
     p.lastPickup=r.time
     if(l.type===3)p.meds++
     else if(l.type===4)p.gloo++
-    else {p.owned.push(l.type);p.slot=l.type}
+    else {
+      if(!p.owned.includes(l.type))p.owned.push(l.type)
+      p.ammo[l.type]+=rounds[l.type]
+      p.slot=l.type
+    }
     r.loot.splice(r.loot.indexOf(l),1)
     r.channel.emit('pickup',{id:p.id,type:l.type})
     break
@@ -152,13 +164,13 @@ function tick(r){
 }
 export async function manageRooms(io){
   const rooms=new Map()
-  function make(code,members=[],banned=[]){
-    const room={code,members,banned,phase:'waiting',players:[],channel:io.to(code)}
+  function make(code,members=[],banned=[],rules={}){
+    const room={code,members,banned,rules:{ammo:true,walls:false,shop:true,...rules},phase:'waiting',players:[],channel:io.to(code)}
     rooms.set(code,room)
     for(const m of members)memberships.set(m.userId,room)
     return room
   }
-  for(const {code,members,banned} of await readRooms())make(code,members,banned)
+  for(const {code,members,banned,rules} of await readRooms())make(code,members,banned,rules)
 
   // Serialize roster changes, leaving the simulation independent of DB latency.
   let changes=Promise.resolve()
@@ -207,11 +219,36 @@ export async function manageRooms(io){
       }
       const m={id:socket.id,userId,username}
       const members=[...(r?.members||[]),m]
-      await persistRoom(code,members,r?.banned||[])
+      await persistRoom(code,members,r?.banned||[],r?.rules)
       if(!r)r=make(code)
       r.members=members
       memberships.set(userId,r)
       attach(r,m)
+    })
+    command('rules',async rules=>{
+      const r=current()
+      if(!r||r.phase!=='waiting'||r.members[0].socket!==socket)return
+      if(!['walls','ammo','shop'].every(k=>typeof rules?.[k]==='boolean'))return
+      const next={walls:rules.walls,ammo:rules.ammo,shop:rules.shop}
+      await persistRoom(r.code,r.members,r.banned,next)
+      r.rules=next
+      lobby(r)
+    })
+    socket.on('buy',i=>{
+      const r=current()
+      if(r?.phase!=='playing'||!r.rules.shop||![0,1,2].includes(i))return
+      const p=r.players.find(p=>p.userId===userId)
+      if(!p?.hp)return
+      const owned=p.owned.includes(i)
+      const cost=owned?(r.rules.ammo?0:100):prices[i]
+      if(cost>p.credits)return fail('Insufficient credits')
+      p.credits-=cost
+      if(!owned)p.owned.push(i)
+      if(cost)p.ammo[i]+=rounds[i]
+      p.slot=i
+      delete p.input.slot
+      p.lastPickup=r.time
+      socket.emit('bought',i)
     })
     command('start',()=>{
       const r=current()
@@ -222,7 +259,7 @@ export async function manageRooms(io){
       r.players=online.map(({id,userId,username},i)=>{
         const a=2*Math.PI*i/online.length,yaw=-a
         return {id,userId,username,x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
-          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],meds:1,gloo:2,healing:0,nextShot:0}
+          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],credits:1500,ammo:[rounds[0],0,0],meds:1,gloo:2,healing:0,nextShot:0}
       })
       lobby(r)
       r.channel.emit('begin',snapshot(r))
@@ -248,7 +285,7 @@ export async function manageRooms(io){
         if(next>0)members.unshift(...members.splice(next,1))
       }
       const banned=ban?[...r.banned,m.userId]:r.banned
-      await persistRoom(r.code,members,banned)
+      await persistRoom(r.code,members,banned,r.rules)
       r.members=members;r.banned=banned
       memberships.delete(m.userId)
       m.socket?.leave(r.code)

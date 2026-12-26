@@ -86,6 +86,8 @@ routes.get('/profile',async(req,res)=>{
 const isRecord=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const inRange=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max
 function validSetting([key,value]){
+  if(['desktopQuality','mobileQuality'].includes(key))return ['smooth','standard','ultra'].includes(value)
+  if(key==='showFPS')return typeof value==='boolean'
   if(['mouseLook','mouseAim','touchLook','touchAim'].includes(key))
     return inRange(value,10,250)
   if(!['wide','tall'].includes(key)||!isRecord(value))return false

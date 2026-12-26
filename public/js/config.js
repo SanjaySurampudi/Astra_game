@@ -1,4 +1,5 @@
 export const HZ=30, SPEED=5, SPRINT=8, CROUCH=2.7, LIMIT=99, ZONE_SECONDS=45
+export const prices=[0,500,800], rounds=[120,24,15]
 export const guns=[
   {name:'AR',damage:21,interval:110,range:145,pellets:1,spread:.009},
   {name:'Shotgun',damage:14,interval:740,range:25,pellets:8,spread:.085},
@@ -27,6 +28,11 @@ for(let i=0;i<12;i++){
     add(x+11,z-8,4,4,.45,'tower',5)
     for(const u of [-1,1])for(const v of [-1,1])
       add(x+11+u*1.65,z-8+v*1.65,.32,.32,5,'post')
+  }
+  // Outdoor supply line between spawn and the outer tree belt.
+  for(let j=-1;j<=1;j++){
+    const angle=a+j*.056
+    loot(84*Math.sin(angle),84*Math.cos(angle),j===0?1+i%2:j<0?3:4)
   }
   loot(24*Math.sin(a),24*Math.cos(a),i%5)
   add(18*Math.sin(a),18*Math.cos(a),2,2,1.5,'crate')

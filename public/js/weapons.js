@@ -150,6 +150,7 @@ export function controls(canvas,active){
     }
     else if(action==='crouch'||action==='prone')stance(action)
     else if(action!=='look'){
+      if(action==='heal'||action==='fire'){sprint=false;toggle('sprint',false)}
       toggle(action,true)
       if(action==='fire'){fire=true;actions.trigger=true}
       else if(['wall','heal','jump'].includes(action))actions[action]=true
@@ -199,7 +200,7 @@ export function controls(canvas,active){
     read(){
       const packet={yaw,pitch,aim,fire:fire||!!actions.trigger,crouch,prone,slot,...actions,
         sprint:sprint||held.has('ShiftLeft')||held.has('ShiftRight'),
-        right:dx+held.has('KeyD')-held.has('KeyA'),forward:dz+held.has('KeyW')-held.has('KeyS')}
+        right:dx+held.has('KeyD')-held.has('KeyA'),forward:(sprint&&Math.hypot(dx,dz)<.1?1:dz)+held.has('KeyW')-held.has('KeyS')}
       for(const key in actions)delete actions[key]
       slot=undefined
       return packet

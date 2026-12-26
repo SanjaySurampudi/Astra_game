@@ -3,8 +3,9 @@ import {labels} from './weapons.js'
 import {signedIn,saveSettings,setting} from './network.js'
 export const $=id=>document.getElementById(id)
 export function modal(title,body){
+  $('market').hidden=title!=='Armory'
   $('matchActions').hidden=title!=='Controls'||$('hud').hidden
-  $('tuning').hidden=title!=='Sensitivity'
+  $('tuning').hidden=title!=='Graphics & sensitivity'
   $('tuneGuide').hidden=title!=='Controls'||!signedIn()
   $('phoneMenu').hidden=title!=='Controls'||!document.body.classList.contains('mobile')
   $('heading').textContent=title
@@ -53,6 +54,12 @@ export function hud(state,p){
   for(const q of players)if(q.hp&&q!==p)circle(q.x,q.z,2.6,'#ff6947')
   ctx.translate(p.x,p.z);ctx.rotate(p.yaw)
   ctx.fillStyle='#ffdf33';ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(6,6);ctx.lineTo(-6,6);ctx.fill()
+  const supply=state.rules.ammo?'∞':p.ammo[p.slot]
+  $('rounds').textContent=labels[p.slot]+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
+  const label=(document.body.classList.contains('mobile')?'Buy':'B · Buy')+' '+p.credits
+  if($('store').textContent!==label)$('store').textContent=label
+  $('store').hidden=!state.rules.shop||!p.hp
+  const walls=state.rules.walls?'∞':p.gloo
   $('counts').textContent=players.filter(q=>q.hp).length+' alive   •   '+p.kills+' kills'
   $('hp').textContent='HP  '+p.hp+' / 100'
   $('bar').value=p.hp
@@ -68,11 +75,11 @@ export function hud(state,p){
       btn.disabled=!document.body.classList.contains('editing')&&!p.owned.includes(i)
       btn.classList.toggle('selected',p.slot===i)
     }
-    for(const [name,num] of [['heal',p.meds],['wall',p.gloo]]){
+    for(const [name,num] of [['heal',p.meds],['wall',walls]]){
       const el=document.querySelector('[data-action="'+name+'"] span')
       if(el.textContent!==String(num))el.textContent=num
     }
-  }else $('gear').innerText=[0,1,2].map(i=>(i===p.slot?'▶ ':'')+(i+1)+' '+(p.owned.includes(i)?labels[i]:'—')).join('   ')+'\nH  Medkit ×'+p.meds+'     G  Wall ×'+p.gloo
+  }else $('gear').innerText=[0,1,2].map(i=>(i===p.slot?'▶ ':'')+(i+1)+' '+(p.owned.includes(i)?labels[i]:'—')).join('   ')+'\nH  Medkit ×'+p.meds+'     G  Wall ×'+walls
   const remaining=Math.ceil(ZONE_SECONDS-time%ZONE_SECONDS)
   $('zone').textContent=Math.hypot(p.x,p.z)>radius?'Outside zone':remaining<=10?'Shrinking '+remaining+'s':'Zone in '+(remaining-10)+'s'
   $('prompt').textContent=!p.hp?'Eliminated • Waiting for results':mobile||document.pointerLockElement?'':'Click to capture mouse'
