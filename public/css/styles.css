@@ -227,3 +227,12 @@ body:not(.mobile) .wideMode,body:not(.mobile) .customize{display:none}
   .mobile #lens:not([hidden])~#store{left:auto;right:20%}
   .mobile #lens:not([hidden])~#fps{left:24%;right:auto;top:49px}
 }
+#roomHUD,#phoneMenu .customize{display:block;color:#ffbd68}
+#roomHUD{width:100%;min-height:35px;margin:6px 0;padding:6px}
+#touch [data-action="scope"]{right:calc(2.55 * var(--b) + 12px);bottom:calc(2.36 * var(--b) + 13px);border-color:#75e7da}
+#touch [data-action="mods"]{left:calc(3% + 2.44 * var(--b));bottom:calc(46px + .4 * var(--b))}
+body.editing:not(.mobile) #hud>:is(#health,#gear,#rounds,#counts,#zone,#map,#hints){visibility:visible;pointer-events:auto;cursor:grab;outline:1px dashed #ffffff88}
+body.editing:not(.mobile) #hud>.chosen{outline:2px solid #ffac48;z-index:3}
+body.editing:not(.mobile) #map{background:radial-gradient(circle,#435547 60%,#18344b 61%)}
+#market button[data-mod]{border-color:#87ada7}
+#market button[data-mod].mounted{border-color:#5cdfac}

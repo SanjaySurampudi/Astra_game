@@ -40,8 +40,8 @@ export function gameAudio(){
     source.start(time)
     source.stop(time+duration+.01)
   }
-  function shot(slot,distance=0){
-    const gain=1/(1+distance*.095)
+  function shot(slot,distance=0,quiet=false){
+    const gain=(quiet?.26:1)/(1+distance*(quiet?.24:.095))
     const length=[.24,.46,.72,.34,.22,.16,.53,.82][slot]
     sound('noise',[7000,4000,10000,5400,7800,6200,3600,9200][slot],240,length,1.7*gain)
     sound('triangle',[190,128,240,155,210,250,118,146][slot],38,length*.84,gain)

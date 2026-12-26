@@ -1,4 +1,10 @@
 export const HZ=30, SPEED=5, SPRINT=8, CROUCH=2.7, LIMIT=99, ZONE_SECONDS=45
+export const attachments=[
+  {name:'Silencer',price:100,detail:'Quieter shots • no muzzle flash'},
+  {name:'Foregrip',price:100,detail:'30% less spread and recoil'},
+  {name:'Extended magazine',price:150,detail:'50% more capacity • reload to fill'}
+]
+export const capacity=(p,i=p.slot)=>Math.ceil(guns[i].mag*(p.mods[i]&4?1.5:1))
 export const optics=[
   {name:'Iron sights',key:'Aim',power:1,price:0},
   {name:'Red dot',key:'Dot',power:1,price:75},

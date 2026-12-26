@@ -105,13 +105,24 @@ export function model(parent,type,held=false){
      [steel,.067,.014,smg?.056:.097,0,smg?-.16:g.scope?-.08:-.124]]
   const mag=part(body,'itemMag'+type,magazine,0,-.086,-.155)
   mag.visible=!shot
+  if(held){
+    body.userData.silencer=part(body,'itemSilencer',[
+      tube(gunmetal,.076,.212,0,0),tube(rubber,.08,.03,0,.087),
+      tube(rubber,.08,.012,0,-.104),tube(0x060609,.03,.006,0,-.112)
+    ],0,.034,-L-.119)
+    body.userData.handle=part(body,'itemForegrip',[
+      [rubber,.073,.036,.095],[gunmetal,.052,.145,.058,0,-.073,0,.09],
+      [rubber,.061,.022,.067,0,-.145,-.007]
+    ],0,-.051,smg?-.255:-.334)
+    body.userData.extension=part(body,'itemTubeExtension',[tube(gunmetal,.05,.19,0,0)],0,-.022,-.626)
+  }
   body.userData.mag=mag
   body.userData.bolt=part(body,'itemBolt',[[steel,.044,.025,.044]],.05,.043,-.09)
   return body
 }
 
 // One-shot actions are consumed by the next network tick.
-export function controls(canvas,active,sight){
+export function controls(canvas,active,sight,cycle,mods){
   function sensitivity(device){
     const optic=optics[sight()]
     return (setting(device+(aim?optic.key:'Look'))??100)/100/(aim?optic.power:1)
@@ -176,6 +187,8 @@ export function controls(canvas,active,sight){
     const action=el.dataset.action||'look'
     if(el===canvas&&e.target!==canvas)return
     e.preventDefault()
+    if(action==='scope')return cycle()
+    if(action==='mods')return mods()
     document.body.classList.add('mobile')
     if([...pointers.values()].some(p=>p.action===action))return
     el.setPointerCapture(e.pointerId)

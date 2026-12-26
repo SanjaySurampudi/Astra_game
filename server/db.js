@@ -20,6 +20,7 @@ export async function initDB() {
     );
     ALTER TABLE rooms ADD COLUMN IF NOT EXISTS rules jsonb NOT NULL DEFAULT '{}'::jsonb;
     ALTER TABLE rooms ENABLE ROW LEVEL SECURITY;
+    UPDATE rooms SET banned='[]'::jsonb WHERE banned<>'[]'::jsonb;
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY, username VARCHAR(32) UNIQUE,
       total_kills INT DEFAULT 0, booyahs INT DEFAULT 0,

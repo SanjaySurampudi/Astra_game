@@ -90,9 +90,9 @@ function validSetting([key,value]){
   if(key==='showFPS')return typeof value==='boolean'
   if(/^(mouse|touch)(Look|Aim|Dot|2x|4x|8x)$/.test(key))
     return inRange(value,10,250)
-  if(!['wide','tall'].includes(key)||!isRecord(value))return false
+  if(!['wide','tall','desktopHUD'].includes(key)||!isRecord(value))return false
   return Object.entries(value).every(([name,item])=>
-    ['move','fire','aim','jump','crouch','prone','wall','heal','weapons','sprint','reload'].includes(name)&&
+    (key==='desktopHUD'?['map','zone','health','rounds','counts','gear','hints']:['move','fire','aim','jump','crouch','prone','wall','heal','weapons','sprint','reload','scope','mods']).includes(name)&&
     isRecord(item)&&Object.keys(item).length===4&&inRange(item.x,0,1)&&inRange(item.y,0,1)&&
     inRange(item.size,75,175)&&inRange(item.alpha,30,100))
 }

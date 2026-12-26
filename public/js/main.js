@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {optics,HZ,prices,guns,rounds} from './config.js'
+import {attachments,optics,HZ,prices,guns,rounds} from './config.js'
 import {arena} from './arena.js'
 import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
@@ -52,7 +52,7 @@ const sound=gameAudio(),units=new Map(),follow=shoulderCamera(camera)
 let seat,roomInfo,socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
 const active=()=>!!me?.hp&&!ended&&!$('modal').open&&!layout.blocked()
 const currentSight=()=>me?.hp&&!me.reload&&!me.healing?me.sights[me.slot]:0
-const input=controls(canvas,active,currentSight)
+const input=controls(canvas,active,currentSight,cycleSight,()=>shop(true))
 const layout=mobileLayout(input,()=>!!state&&!ended)
 function message(text){$('message').textContent=text}
 function notice(text){
@@ -114,10 +114,10 @@ function renderRoom(data){
     name.textContent=p.username+(i===0?' • Host':'')+(!p.online?' • Offline':'')
     row.append(name)
     if(host&&i){
-      const ban=document.createElement('button')
-      ban.textContent='Ban'
-      ban.onclick=()=>{if(confirm('Ban '+p.username+' from this room?'))socket.emit('ban',p.id)}
-      row.append(ban)
+      const removeButton=document.createElement('button')
+      removeButton.textContent='Remove'
+      removeButton.onclick=()=>{if(confirm('Remove '+p.username+'? They can rejoin with the code.'))socket.emit('kick',p.id)}
+      row.append(removeButton)
     }
     $('roster').append(row)
   }
@@ -176,7 +176,7 @@ const handlers={
   },
   state:s=>{if(me&&!ended)sync(s)},
   reload:e=>{if(e.id===me?.id)sound.reload()},
-  shot(e){if(!me)return;units.get(e.id).unit.shoot(e.slot);effects.add(e);sound.shot(e.slot,distance(e.id))},
+  shot(e){if(!me)return;units.get(e.id).unit.shoot(e.slot,e.mods);effects.add(e);sound.shot(e.slot,distance(e.id),e.mods&1)},
   wall:e=>me&&sound.wall(distance(e.id)),
   hit(e){
     if(!me)return
@@ -187,6 +187,7 @@ const handlers={
     }
     if(e.id===me.id)$('hud').animate([{boxShadow:'inset 0 0 90px #ff3022aa'},{boxShadow:'none'}],260)
   },
+  fitted:({id,on})=>{$('modal').close();notice(attachments[id].name+(on?' fitted':' removed'))},
   mounted:id=>{$('modal').close();notice(optics[id].name+' equipped')},
   bought:i=>{$('modal').close();notice(guns[i].name+' equipped')},
   healed:id=>{if(id===me?.id)notice('Medkit applied')},
@@ -332,8 +333,8 @@ function guide(){
   document.exitPointerLock?.()
   const touch=document.body.classList.contains('mobile')
   const tips=touch?
-    'Left stick   Move • Sprint starts or stops auto-run\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nWeapon bar   Tap to equip • Reload   Refill magazine':
-    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\n1–8   Select weapon      R   Reload\nH   Heal (stay still 3s)      G   Deploy Gloo Wall'
+    'Left stick   Move • Sprint starts or stops auto-run\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nScope   Cycle sights • Mods   Attachments\nWeapon bar   Tap to equip • Reload   Refill magazine':
+    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\nQ   Cycle sights      T   Attachments\n1–8   Select weapon      R   Reload\nH   Heal (stay still 3s)      G   Deploy Gloo Wall'
   modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk near loot to equip it. Buy or B opens the armory. Equip optics on your current weapon, then use Aim or right-click. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
 }
 const sliders={mouseLook:'Mouse camera',touchLook:'Touch camera'}
@@ -349,8 +350,12 @@ for(const [id,name] of Object.entries(sliders)){
   $(id).oninput=()=>row.querySelector('output').value=$(id).value+'%'
 }
 $('rules').onchange=()=>socket.emit('rules',{walls:$('walls').checked,ammo:$('ammo').checked,shop:$('shop').checked})
-function shop(){
-  if(!active()||!state.rules.shop)return
+function cycleSight(){
+  if(active())socket.emit('cycleSight')
+}
+function shop(modsOnly=false){
+  if(!active())return
+  if(!state.rules.shop)return notice('Shop disabled by host')
   input.clear()
   document.exitPointerLock?.()
   modal('Armory',me.credits+' credits left this round • Match continues')
@@ -358,7 +363,8 @@ function shop(){
   const title=document.createElement('strong')
   title.textContent='Optics  /  '+guns[slot].name+'  ·  '+me.credits+' CR'
   $('market').replaceChildren(title)
-  for(const [id,optic] of optics.entries()){
+  if(modsOnly)title.textContent=guns[slot].name+'  /  '+me.credits+' CR'
+  if(!modsOnly)for(const [id,optic] of optics.entries()){
     const button=document.createElement('button')
     const mounted=me.sights[slot]===id
     const stock=guns[slot].stock===id
@@ -373,6 +379,24 @@ function shop(){
     button.onclick=()=>{button.disabled=true;socket.emit('optic',{slot,id})}
     $('market').append(button)
   }
+  const group=document.createElement('strong')
+  group.textContent='Attachments  /  Unlock once per round • Fit per gun'
+  $('market').append(group)
+  attachments.forEach(({name,price,detail},id)=>{
+    const bit=1<<id,on=!!(me.mods[slot]&bit)
+    const cost=me.parts&bit?0:price
+    const button=document.createElement('button')
+    button.dataset.mod=id
+    button.classList.toggle('mounted',on)
+    button.textContent=name+' · '+(on?'Remove':cost?cost+' CR':'Fit')
+    const info=document.createElement('small')
+    info.textContent=detail
+    button.append(info)
+    button.disabled=cost>me.credits
+    button.onclick=()=>{button.disabled=true;socket.emit('attachment',{slot,id,on:!on})}
+    $('market').append(button)
+  })
+  if(modsOnly){$('heading').textContent='Attachments';return}
   const heading=document.createElement('strong')
   heading.textContent='Weapons  /  Purchased optics work across guns this round'
   $('market').append(heading)
@@ -390,7 +414,7 @@ function shop(){
     $('market').append(button)
   })
 }
-$('store').onclick=shop
+$('store').onclick=()=>shop()
 function setSliders(defaults){
   $('quality').value=defaults?defaultQuality:setting(qualityKey)||defaultQuality
   $('showFPS').checked=defaults||setting('showFPS')!==false
@@ -421,6 +445,8 @@ $('tuning').onsubmit=async e=>{
 }
 $('keys').onclick=$('guide').onclick=guide
 window.addEventListener('keydown',e=>{
+  if(e.code==='KeyQ'&&!e.repeat)cycleSight()
+  if(e.code==='KeyT'&&!e.repeat)shop(true)
   if(e.code==='KeyB'&&!e.repeat)shop()
   if(state&&!ended&&!layout.blocked()&&!e.repeat&&(e.code==='Slash'||e.key==='?')){
     e.preventDefault()

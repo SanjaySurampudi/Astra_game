@@ -6,7 +6,7 @@ export function modal(title,body){
   $('matchActions').hidden=title!=='Controls'||$('hud').hidden
   $('tuning').hidden=title!=='Graphics & sensitivity'
   $('tuneGuide').hidden=title!=='Controls'||!signedIn()
-  $('phoneMenu').hidden=title!=='Controls'||!document.body.classList.contains('mobile')
+  $('phoneMenu').hidden=title!=='Controls'
   $('heading').textContent=title
   $('details').textContent=body
   $('modal').showModal()
@@ -56,7 +56,9 @@ export function hud(state,p){
   const gun=guns[p.slot],loaded=p.loaded[p.slot]
   const reserve=state.rules.ammo?'∞':p.ammo[p.slot]-loaded
   const supply=loaded+' / '+reserve+(p.reload?'  ·  Reloading '+(p.reload*gun.reload).toFixed(1)+'s':!loaded?'  ·  Empty':'')
-  $('rounds').textContent=gun.name+(p.sights[p.slot]?' / '+optics[p.sights[p.slot]].name:'')+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
+  const mods=p.mods[p.slot]
+  const tags=[mods&1?'S':'',mods&2?'F':'',mods&4?'M+':''].filter(Boolean).join(' ')
+  $('rounds').textContent=gun.name+(tags?' ['+tags+']':'')+(p.sights[p.slot]?' / '+optics[p.sights[p.slot]].name:'')+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
   const label=(document.body.classList.contains('mobile')?'Buy':'B · Buy')+' '+p.credits
   if($('store').textContent!==label)$('store').textContent=label
   $('store').hidden=!state.rules.shop||!p.hp
@@ -103,11 +105,13 @@ export function results(me,winner,rows){
 // Layout coordinates are relative to the safe area, with a separate profile
 // for each orientation. Untouched buttons keep their responsive CSS positions.
 export function mobileLayout(input,inMatch){
-  const body=document.body,pad=$('touch'),tools=$('layoutTools')
+  const body=document.body,tools=$('layoutTools')
   const mobile=()=>body.classList.contains('mobile')
-  const items=[...pad.children]
-  const keyOf=el=>el.dataset.action||'weapons'
-  const storage=()=>innerWidth>=innerHeight?'wide':'tall'
+  const desktop=!mobile()
+  const pad=desktop?$('hud'):$('touch')
+  const items=desktop?['map','zone','health','rounds','counts','gear','hints'].map($):[...pad.children]
+  const keyOf=el=>desktop?el.id:el.dataset.action||'weapons'
+  const storage=()=>desktop?'desktopHUD':innerWidth>=innerHeight?'wide':'tall'
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
   let editing=false,drag=null,selected,portraitOK=false,wideRequested=false
   let key=storage(),draft={},drafts={}
@@ -166,7 +170,7 @@ export function mobileLayout(input,inMatch){
     if(innerWidth>=innerHeight)portraitOK=false
     if(editing)$('importLocal').hidden=!signedIn()||!Object.keys(deviceLayout()).length
     $('rotate').hidden=!mobile()||portraitOK||innerWidth>=innerHeight||!(editing||inMatch()||wideRequested)
-    if(!$('hud').hidden&&mobile())apply()
+    if(!$('hud').hidden)apply()
   }
   async function landscape(){
     if(!mobile())return
@@ -199,7 +203,15 @@ export function mobileLayout(input,inMatch){
     tools.classList.remove('bottom')
     $('editTip').textContent=inMatch()?'Match is live':signedIn()?'Account HUD':'Device only'
     for(const el of $('slots').children)el.disabled=false
-    choose(pad.querySelector('[data-action=fire]'))
+    if(desktop&&!inMatch()){
+      $('zone').textContent='Zone in 35s'
+      $('rounds').textContent='AR  ·  30 / 90'
+      $('counts').textContent='12 alive  ·  0 kills'
+      $('hp').textContent='HP 100 / 100'
+      $('bar').value=100
+      $('gear').textContent='1 AR   2 Shotgun   3 Sniper'
+    }
+    choose(desktop?$('health'):pad.querySelector('[data-action=fire]'))
     refresh()
   }
   async function close(save=false){
@@ -244,6 +256,7 @@ export function mobileLayout(input,inMatch){
     const el=items.find(item=>item.contains(e.target))
     if(!el)return
     e.preventDefault()
+    e.stopPropagation()
     choose(el)
     const r=el.getBoundingClientRect()
     drag={id:e.pointerId,x:r.left+r.width/2-e.clientX,y:r.top+r.height/2-e.clientY}

@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { saveMatch,readRooms,persistRoom } from './db.js'
-import { optics,prices,rounds,HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
+import { attachments,capacity,optics,prices,rounds,HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
 
 const live=r=>r.players.filter(p=>p.hp>0)
 const clamp=(n,m=1)=>Number.isFinite(n)?Math.max(-m,Math.min(n,m)):0
@@ -51,7 +51,7 @@ function equip(p,i){
 }
 function startReload(r,p){
   const i=p.slot,g=guns[i]
-  if(p.reload||p.healing||p.loaded[i]>=g.mag)return
+  if(p.reload||p.healing||p.loaded[i]>=capacity(p))return
   if(!r.rules.ammo&&p.ammo[i]<=p.loaded[i])return
   p.reload=1
   r.channel.emit('reload',{id:p.id,slot:i})
@@ -65,7 +65,7 @@ function fire(r,p){
   if(!r.rules.ammo)p.ammo[p.slot]--
   p.nextShot=r.time+g.interval/1000
   const origin=eyePoint(p)
-  const jitter=()=>g.spread*(p.aim?.55:1)*(Math.random()*2-1)
+  const jitter=()=>g.spread*(p.mods[p.slot]&2?.7:1)*(p.aim?.55:1)*(Math.random()*2-1)
   const ends=[]
   for(let i=0;i<g.pellets&&r.phase==='playing';i++){
     const a=p.yaw+jitter(), b=p.pitch+jitter()
@@ -89,7 +89,7 @@ function fire(r,p){
     if(target)hurt(r,target,g.damage*(head?2:1),p,head)
     else if(wall && (wall.hp-=g.damage)<=0)r.walls.splice(r.walls.indexOf(wall),1)
   }
-  r.channel.emit('shot',{id:p.id,slot:p.slot,origin,ends})
+  r.channel.emit('shot',{id:p.id,slot:p.slot,mods:p.mods[p.slot],origin,ends})
   if(!p.loaded[p.slot]&&r.phase==='playing')startReload(r,p)
 }
 function move(r,p){
@@ -123,7 +123,7 @@ function move(r,p){
     p.reload=Math.max(0,p.reload-1/(HZ*g.reload))
     if(p.reload<.00001){
       p.reload=0
-      p.loaded[i]=r.rules.ammo?g.mag:Math.min(g.mag,p.ammo[i])
+      p.loaded[i]=r.rules.ammo?capacity(p):Math.min(capacity(p),p.ammo[i])
     }
   }
   delete u.slot
@@ -238,8 +238,8 @@ export async function manageRooms(io){
       let r=rooms.get(code)
       if(!create){
         if(!r)return fail('Room not found')
-        if(r.banned.includes(userId))return fail('The host banned you from this room.')
-        if(r.phase!=='waiting'||r.members.length>=24)return fail('Match in progress or room full.')
+        const returning=r.players.some(p=>p.userId===userId)
+        if((r.phase!=='waiting'&&!returning)||r.members.length>=24)return fail('Match in progress or room full.')
       }
       const m={id:socket.id,userId,username}
       const members=[...(r?.members||[]),m]
@@ -257,6 +257,45 @@ export async function manageRooms(io){
       await persistRoom(r.code,r.members,r.banned,next)
       r.rules=next
       lobby(r)
+    })
+    socket.on('cycleSight',()=>{
+      const r=current()
+      if(r?.phase!=='playing')return
+      const p=r.players.find(q=>q.userId===userId)
+      if(!p?.hp)return
+      const slot=p.slot
+      for(let step=1;step<optics.length;step++){
+        const id=(p.sights[slot]+step)%optics.length
+        if(id===guns[slot].stock||p.unlocks.includes(id)){
+          p.sights[slot]=id
+          return
+        }
+      }
+      fail('No other sight available for this gun.')
+    })
+    socket.on('attachment',data=>{
+      const r=current()
+      if(r?.phase!=='playing'||!r.rules.shop)return
+      const p=r.players.find(q=>q.userId===userId)
+      const id=data?.id
+      if(!p?.hp||!Number.isInteger(id)||!attachments[id]||typeof data.on!=='boolean')return
+      const slot=p.slot,bit=1<<id
+      if(data.slot!==slot)return fail('Weapon changed. Try again.')
+      if(!!(p.mods[slot]&bit)===data.on)return
+      if(!(p.parts&bit)){
+        const cost=attachments[id].price
+        if(cost>p.credits)return fail('Insufficient credits')
+        p.credits-=cost
+        p.parts|=bit
+      }
+      p.mods[slot]^=bit
+      if(id===2){
+        // The total already includes loaded rounds. Excess goes back into reserve.
+        p.loaded[slot]=Math.min(p.loaded[slot],capacity(p))
+        if(data.on)startReload(r,p)
+        else if(p.loaded[slot]>=capacity(p))p.reload=0
+      }
+      socket.emit('fitted',{id,on:data.on})
     })
     socket.on('optic',data=>{
       const r=current()
@@ -299,7 +338,7 @@ export async function manageRooms(io){
       r.players=online.map(({id,userId,username},i)=>{
         const a=2*Math.PI*i/online.length,yaw=-a
         return {id,userId,username,x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
-          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],unlocks:[0],sights:guns.map(g=>g.stock||0),credits:1500,ammo:rounds.map((n,i)=>i?0:n),loaded:guns.map(g=>g.mag),reload:0,meds:1,gloo:2,healing:0,nextShot:0}
+          input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],mods:guns.map(()=>0),parts:0,unlocks:[0],sights:guns.map(g=>g.stock||0),credits:1500,ammo:rounds.map((n,i)=>i?0:n),loaded:guns.map(g=>g.mag),reload:0,meds:1,gloo:2,healing:0,nextShot:0}
       })
       lobby(r)
       r.channel.emit('begin',snapshot(r))
@@ -314,29 +353,28 @@ export async function manageRooms(io){
       if(u.slot===undefined)u.slot=player.input.slot
       player.input=u
     })
-    async function remove(ban,id){
+    async function remove(kick,id){
       const r=current()
-      if(!r||ban&&r.members[0].socket!==socket)return
-      const m=r.members.find(member=>ban?member.id===id:member.userId===userId)
-      if(!m||ban&&m===r.members[0])return
+      if(!r||kick&&r.members[0].socket!==socket)return
+      const m=r.members.find(member=>kick?member.id===id:member.userId===userId)
+      if(!m||kick&&m===r.members[0])return
       const members=r.members.filter(other=>other!==m)
       if(m===r.members[0]){
         const next=members.findIndex(other=>other.socket?.connected)
         if(next>0)members.unshift(...members.splice(next,1))
       }
-      const banned=ban?[...r.banned,m.userId]:r.banned
-      await persistRoom(r.code,members,banned,r.rules)
-      r.members=members;r.banned=banned
+      await persistRoom(r.code,members,[],r.rules)
+      r.members=members
       memberships.delete(m.userId)
       m.socket?.leave(r.code)
-      m.socket?.emit('removed',ban?'The host banned you from this room.':'You left the room.')
+      m.socket?.emit('removed',kick?'Removed by host. You can rejoin using the room code.':'You left the room.')
       const p=r.players.find(p=>p.userId===m.userId)
-      if(p&&r.phase==='playing')hurt(r,p,100,null,false,ban?'ban':'left')
+      if(p&&r.phase==='playing')hurt(r,p,100,null,false,kick?'kick':'left')
       if(!members.length)rooms.delete(r.code)
       else lobby(r)
     }
     command('leave',()=>remove(false))
-    command('ban',id=>remove(true,id))
+    command('kick',id=>remove(true,id))
     command('closeRoom',async()=>{
       const r=current()
       if(!r||r.members[0].socket!==socket)return

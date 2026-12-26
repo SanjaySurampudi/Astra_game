@@ -95,7 +95,12 @@ export function soldier(scene){
     const rack=Math.sin(Math.PI*T.MathUtils.clamp((cycle-.72)/.24,0,1))
     const shell=gun.pellets>1
     const insert=shell?Math.abs(Math.sin(cycle*Math.PI*(slot===6?2:3)))*load:pull
-    const {mag,bolt}=weapons[p.slot].userData
+    const {mag,bolt,handle,silencer,extension}=weapons[p.slot].userData
+    const fitted=p.mods[p.slot]
+    silencer.visible=!!(fitted&1)
+    handle.visible=!!(fitted&2)
+    extension.visible=shell&&!!(fitted&4)
+    mag.scale.y=!shell&&(fitted&4)?1.4:1
     mag.visible=!shell||load>.3
     mag.position.set(-.1*insert,-.086-.21*insert,-.155+.1*insert)
     mag.rotation.x=-.48*insert
@@ -160,7 +165,7 @@ export function soldier(scene){
       thigh.rotation.z=side*(.045+low*(.2+.24*lift))+step*lean*.51
       shin.rotation.x=-2.18*duck-.84*air-flex*upright-low*(.22+.56*lift)-.85*fall
       // Solve elbow position in chest space with the wrist fixed to the grip.
-      hand.set(0,-.075,side===1?0:-.265).applyQuaternion(grip.quaternion).add(grip.position)
+      hand.set(0,side<0&&handle.visible?-.128:-.075,side===1?0:handle.visible?handle.position.z:-.265).applyQuaternion(grip.quaternion).add(grip.position)
       if(side<0){
         hand.lerp(anchor.set(.063,.31,-.4),treat)
         hand.lerp(anchor.set(-.24,.61,-.59),toss)
@@ -185,7 +190,7 @@ export function soldier(scene){
       segment(lower,elbow,hand,dir)
     }
   }
-  return {root,update,shoot(i){kick=guns[i].kick;flashTime=.052},dispose(){scene.remove(root);shade.geometry.dispose();shade.material.dispose()}}
+  return {root,update,shoot(i,mods){kick=guns[i].kick*(mods&2?.7:1);flashTime=mods&1?0:.052},dispose(){scene.remove(root);shade.geometry.dispose();shade.material.dispose()}}
 }
 
 export function shoulderCamera(camera){
