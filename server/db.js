@@ -51,7 +51,7 @@ export async function readRooms(){
 export async function persistRoom(code,members,banned,rules={}){
   if(!pool)return
   if(!members.length)return pool.query('DELETE FROM rooms WHERE code=$1',[code])
-  const list=members.map(({id,userId,username})=>({id,userId,username}))
+  const list=members.map(({id,userId,username,team})=>({id,userId,username,team}))
   await pool.query(`INSERT INTO rooms(code,members,banned,rules) VALUES($1,$2,$3,$4)
     ON CONFLICT(code) DO UPDATE SET members=excluded.members,banned=excluded.banned,rules=excluded.rules`,
     [code,JSON.stringify(list),JSON.stringify(banned),JSON.stringify(rules)])

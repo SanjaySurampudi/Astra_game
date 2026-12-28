@@ -56,7 +56,7 @@ function assist(yaw,pitch){
   const dir={x:Math.sin(yaw)*c,y:Math.sin(pitch),z:-Math.cos(yaw)*c}
   let best=Math.cos(.06),target
   for(const q of state.players){
-    if(q===me||!q.hp)continue
+    if(q===me||!q.hp||me.team&&q.team===me.team)continue
     const to=eyePoint(q)
     to.y-=q.flat>.5?.08:q.crouch?.28:.38
     const x=to.x-from.x,y=to.y-from.y,z=to.z-from.z,d=Math.hypot(x,y,z)
@@ -66,7 +66,7 @@ function assist(yaw,pitch){
     best=score
     target={yaw:Math.atan2(x,-z),pitch:Math.atan2(y,Math.hypot(x,z))}
   }
-  if(target&&state.players.some(q=>q!==me&&q.hp&&Math.min(...hitDistances(q,from,dir))<guns[me.slot].range))return
+  if(target&&state.players.some(q=>q!==me&&q.hp&&(!me.team||q.team!==me.team)&&Math.min(...hitDistances(q,from,dir))<guns[me.slot].range))return
   return target
 }
 const scopeAllowed=()=>!!me&&guns[me.slot].pellets===1
@@ -83,7 +83,6 @@ function notice(text){
 function reset(error='',stay=false){
   drawLens(0,false)
   layout.close()
-  layout.unlock()
   $('modal').close()
   if(!stay){
     socket?.removeAllListeners().disconnect()
@@ -133,7 +132,21 @@ function renderRoom(data){
   $('entry').hidden=true
   $('waiting').hidden=false
   $('pin').textContent=data.code
-  $('roster').replaceChildren()
+  const roster=$('roster'),online=data.players.filter(p=>p.online)
+  const teams=data.rules.teams,columns={}
+  roster.replaceChildren()
+  roster.classList.toggle('sides',teams)
+  $('teams').checked=teams
+  $('capacity').textContent=online.length+' online   •   '+data.players.length+' / 24 seats'+(teams?'   •   12 per side':'   •   Free-for-all')
+  if(teams)for(const team of ['X','Y']){
+    const col=document.createElement('section'),button=document.createElement('button')
+    const members=data.players.filter(p=>p.team===team)
+    const mine=members.some(p=>p.id===seat)
+    button.textContent=(mine?'Your team ': 'Join ')+team+' · '+members.length+'/12'
+    button.disabled=mine||members.length>=12||data.phase!=='waiting'
+    button.onclick=()=>socket.emit('team',team)
+    col.append(button);columns[team]=col;roster.append(col)
+  }
   for(const [i,p] of data.players.entries()){
     const row=document.createElement('div')
     const name=document.createElement('span')
@@ -145,16 +158,20 @@ function renderRoom(data){
       removeButton.onclick=()=>{if(confirm('Remove '+p.username+'? They can rejoin with the code.'))socket.emit('kick',p.id)}
       row.append(removeButton)
     }
-    $('roster').append(row)
+    row.className='member'
+    if(p.id===seat)name.textContent+=' • You'
+    const parent=teams?columns[p.team]:roster
+    parent.append(row)
   }
   $('rules').disabled=!host||data.phase!=='waiting'
   for(const key of ['walls','ammo','shop'])$(key).checked=data.rules[key]
   $('closeRoom').hidden=!host
-  $('start').disabled=!host||data.phase!=='waiting'
+  const missing=teams&&online.length>1&&online.every(p=>p.team===online[0].team)
+  $('start').disabled=!host||data.phase!=='waiting'||missing
   $('safeZone').checked=data.rules.zone
   $('start').textContent=data.players.filter(p=>p.online).length===1?'Play vs 3 bots':'Start match'
   message(data.phase==='playing'?'Round in progress. You’re in the next round.':data.phase==='saving'?'Recording results…':
-    !host?'Waiting for the host…':$('start').disabled?'Waiting for another player…':'')
+    missing?'Each team needs an online player.':!host?'Waiting for the host…':$('start').disabled?'Waiting for another player…':'')
 }
 const handlers={
   world({equipment,walls,loot}){
@@ -212,7 +229,7 @@ const handlers={
     for(const [i,p] of s.players.entries())units.set(p.id,{unit:soldier(scene,i),pose:{...p,resetCamera:true}})
     sync(s);input.reset(me.yaw)
     layout.refresh()
-    notice('Last player standing wins')
+    notice(me.team?'Team '+me.team+' • Cyan markers are allies':'Last player standing wins')
   },
   state:s=>{if(me&&!ended)sync(s)},
   reload:e=>{if(e.id===me?.id)sound.reload()},
@@ -243,12 +260,11 @@ const handlers={
   end(e){
     if(!me)return
     layout.close()
-    layout.unlock()
     $('modal').close()
     ended=true;sync(e.state)
     document.exitPointerLock?.()
     $('hud').hidden=true
-    results(me,e.winner,e.results)
+    results(me,e.winner,e.results,e.winningTeam)
   },
   saved:ok=>$('saved').textContent=ok?'Match recorded':'Could not save results'
 }
@@ -392,7 +408,7 @@ for(const [id,name] of Object.entries(sliders)){
   $('sliders').append(row)
   $(id).oninput=()=>row.querySelector('output').value=$(id).value+'%'
 }
-$('rules').onchange=()=>socket.emit('rules',{zone:$('safeZone').checked,walls:$('walls').checked,ammo:$('ammo').checked,shop:$('shop').checked})
+$('rules').onchange=()=>socket.emit('rules',{teams:$('teams').checked,zone:$('safeZone').checked,walls:$('walls').checked,ammo:$('ammo').checked,shop:$('shop').checked})
 function cycleSight(){
   if(active()&&scopeAllowed())socket.emit('cycleSight')
 }
@@ -525,18 +541,28 @@ setInterval(()=>{
   channel.emit('input',u)
 },1000/HZ)
 
+const allyShape=new T.OctahedronGeometry(.12)
+const allyColor=new T.MeshBasicMaterial({color:0x42efff})
 let last=performance.now()
 function frame(now){
   requestAnimationFrame(frame)
   const dt=Math.min(.09,(now-last)/1000)
   last=now
-  if(!state||document.hidden)return
+  if(!state||document.hidden||innerWidth<=innerHeight)return
   const view=input.view()
   view.sight=view.aim&&active()?currentSight():0
   drawLens(view.sight,me.slot===7)
   for(const p of state.players){
     const actor=units.get(p.id)
     const {pose,unit}=actor
+    if(me.team&&p!==me&&p.team===me.team){
+      if(!actor.marker){
+        actor.marker=new T.Mesh(allyShape,allyColor)
+        unit.root.add(actor.marker)
+      }
+      actor.marker.visible=p.hp>0
+      actor.marker.position.y=p.prone?.95:p.crouch?1.67:2.18
+    }
     // Keep nearby animations at display rate. Distant rigs update at 15 or 24 Hz.
     const distance2=(p.x-me.x)**2+(p.z-me.z)**2
     actor.elapsed=(actor.elapsed||0)+dt

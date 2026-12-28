@@ -238,3 +238,17 @@ body.editing:not(.mobile) #map{background:radial-gradient(circle,#435547 60%,#18
 #market button[data-mod].mounted{border-color:#5cdfac}
 [data-action="grenade"]{right:0;bottom:calc(2 * var(--b) + 22px)}
 #touch [data-action="scope"]:disabled{opacity:.4}
+#rotate{display:none;background:#060b12;z-index:99999}
+@media (orientation:portrait){
+  body> :not(#rotate){display:none!important}
+  #rotate{display:grid!important}
+  dialog::backdrop{display:none}
+}
+#capacity{font-size:12px;color:#bfd1df;margin:10px 0;font-weight:600}
+#roster.sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:clamp(115px,30vh,280px)}
+#roster.sides section{--side:#67ddff;background:#08192b;border-top:2px solid var(--side);min-width:0}
+#roster.sides section+section{--side:#ffab80;background:#25171b}
+#roster.sides section>button{position:sticky;top:0;color:var(--side);background:#101b29;width:100%;border-radius:0;padding:6px 2px}
+#roster.sides section>button:disabled{opacity:.85}
+#roster.sides .member{padding:7px;font-size:12px;display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px;border-top:1px solid #ffffff19}
+#roster.sides .member button{min-height:28px;padding:3px 5px;font-size:11px}

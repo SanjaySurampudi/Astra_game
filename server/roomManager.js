@@ -5,10 +5,15 @@ import { clearLine,ZONE_SECONDS,attachments,capacity,optics,prices,rounds,HZ,SPE
 const live=r=>r.players.filter(p=>p.hp>0)
 const clamp=(n,m=1)=>Number.isFinite(n)?Math.max(-m,Math.min(n,m)):0
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
+const teamSize=12
+function assignTeam(members){
+  const x=members.filter(m=>m.team==='X').length
+  return x<=members.length-x?'X':'Y'
+}
 const memberships=new Map()
 export const roomFor=id=>memberships.get(id)?.code
 function lobby(r){
-  const players=r.members.map(({id,username,socket})=>({id,username,online:!!socket?.connected}))
+  const players=r.members.map(({id,username,team,socket})=>({id,username,team,online:!!socket?.connected}))
   r.channel.emit('lobby',{code:r.code,players,rules:r.rules,phase:r.phase})
 }
 function snapshot(r){
@@ -18,14 +23,19 @@ function snapshot(r){
 function finish(r){
   r.phase='saving'
   const survivors=live(r)
+  const winningTeam=survivors[0]?.team
   const winner=survivors.length===1?survivors[0]:null
   if(winner){
     winner.placement=1
     winner.survival_seconds=Math.floor(r.time)
   }
+  if(winningTeam)for(const p of r.players){
+    p.placement=p.team===winningTeam?1:2
+    p.survival_seconds??=Math.floor(r.time)
+  }
   const results=r.players.map(({userId,username,placement,kills,survival_seconds})=>
     ({userId,username,placement,kills,survival_seconds}))
-  r.channel.emit('end',{winner:winner?.id,results,state:snapshot(r)})
+  r.channel.emit('end',{winningTeam,winner:winner?.id,results,state:snapshot(r)})
   saveMatch(r.code,results.filter(row=>row.userId!=null)).then(()=>r.channel.emit('saved',true)).catch(err=>{
     console.error('Match save failed',r.code,err.message)
     r.channel.emit('saved',false)
@@ -34,6 +44,7 @@ function finish(r){
   })
 }
 function hurt(r,p,amount,killer,head=false,cause='zone'){
+  if(killer?.team&&killer.team===p.team)return
   if(!p.hp || r.phase!=='playing')return
   const damage=Math.min(amount,p.hp)
   p.hp-=damage
@@ -45,7 +56,9 @@ function hurt(r,p,amount,killer,head=false,cause='zone'){
   p.placement=live(r).length+1
   if(killer)killer.kills++
   r.channel.emit('kill',{victim:p.username,killer:killer?.username,cause:killer&&cause==='zone'?'gun':cause})
-  if(p.placement===2||(!p.bot&&r.players.some(q=>q.bot)))finish(r)
+  if(p.team){
+    if(!live(r).some(q=>q.team===p.team))finish(r)
+  }else if(p.placement===2||(!p.bot&&r.players.some(q=>q.bot)))finish(r)
 }
 // Ammo totals include the loaded magazine. Unlimited reserve still requires a reload.
 function equip(p,i){
@@ -80,7 +93,7 @@ function fire(r,p){
       if(d<range){range=d;wall=w}
     }
     for(const q of live(r)){
-      if(q===p)continue
+      if(q===p||p.team&&q.team===p.team)continue
       const [body,skull]=hitDistances(q,origin,dir)
       if(Math.min(body,skull)<range){
         range=Math.min(body,skull)
@@ -296,7 +309,9 @@ function tick(r){
 export async function manageRooms(io){
   const rooms=new Map()
   function make(code,members=[],banned=[],rules={}){
-    const room={code,members,banned,rules:{zone:true,ammo:true,walls:false,shop:true,...rules},phase:'waiting',players:[],channel:io.to(code)}
+    const assigned=members.filter(m=>m.team==='X'||m.team==='Y')
+    for(const m of members)if(!assigned.includes(m)){m.team=assignTeam(assigned);assigned.push(m)}
+    const room={code,members,banned,rules:{teams:true,zone:true,ammo:true,walls:false,shop:true,...rules},phase:'waiting',players:[],channel:io.to(code)}
     rooms.set(code,room)
     for(const m of members)memberships.set(m.userId,room)
     return room
@@ -346,9 +361,9 @@ export async function manageRooms(io){
       if(!create){
         if(!r)return fail('Room not found')
         const returning=r.players.some(p=>p.userId===userId)
-        if((r.phase!=='waiting'&&!returning)||r.members.length>=24)return fail('Match in progress or room full.')
+        if((r.phase!=='waiting'&&!returning)||r.members.length>=2*teamSize)return fail('Match in progress or room full.')
       }
-      const m={id:socket.id,userId,username}
+      const m={id:socket.id,userId,username,team:assignTeam(r?.members||[])}
       const members=[...(r?.members||[]),m]
       await persistRoom(code,members,r?.banned||[],r?.rules)
       if(!r)r=make(code)
@@ -356,11 +371,21 @@ export async function manageRooms(io){
       memberships.set(userId,r)
       attach(r,m)
     })
+    command('team',async team=>{
+      const r=current()
+      if(!r||r.phase!=='waiting'||!r.rules.teams||!['X','Y'].includes(team))return
+      const member=r.members.find(m=>m.socket===socket)
+      if(member.team===team)return
+      if(r.members.filter(m=>m.team===team).length>=teamSize)return fail('That team is full.')
+      await persistRoom(r.code,r.members.map(m=>m===member?{...m,team}:m),r.banned,r.rules)
+      member.team=team
+      lobby(r)
+    })
     command('rules',async rules=>{
       const r=current()
       if(!r||r.phase!=='waiting'||r.members[0].socket!==socket)return
       if(!['walls','ammo','shop','zone'].every(k=>typeof rules?.[k]==='boolean'))return
-      const next={zone:rules.zone,walls:rules.walls,ammo:rules.ammo,shop:rules.shop}
+      const next={teams:typeof rules.teams==='boolean'?rules.teams:r.rules.teams,zone:rules.zone,walls:rules.walls,ammo:rules.ammo,shop:rules.shop}
       await persistRoom(r.code,r.members,r.banned,next)
       r.rules=next
       lobby(r)
@@ -442,13 +467,20 @@ export async function manageRooms(io){
       const r=current()
       if(!r||r.phase!=='waiting'||r.members[0].socket!==socket)return
       const online=r.members.filter(m=>m.socket?.connected)
+      const teams=r.rules.teams&&online.length>1
+      if(teams&&online.every(m=>m.team===online[0].team))return fail('Join both teams before starting.')
+      const counts={X:0,Y:0}
+      for(const m of online)counts[m.team]++
+      const index={X:0,Y:0}
       if(online.length===1){
         for(let i=1;i<=3;i++)online.push({id:'bot-'+i,username:'CPU · '+['Kite','Flint','Echo'][i-1],bot:i})
       }
       Object.assign(r,{phase:'playing',time:0,frame:0,serial:0,gear:new Map(),stamp:null,grenades:[],walls:[],loot:[...drops]})
-      r.players=online.map(({id,userId,username,bot},i)=>{
-        const a=2*Math.PI*i/online.length,yaw=-a
-        return {id,userId,username,bot,frags:2,x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
+      r.players=online.map(({id,userId,username,bot,team},i)=>{
+        if(!teams)team=null
+        const a=teams?(team==='X'?0:Math.PI)+(index[team]++-(counts[team]-1)/2)*.052:2*Math.PI*i/online.length
+        const yaw=-a
+        return {id,userId,username,bot,team,frags:2,x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
           input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],mods:guns.map(()=>0),parts:0,unlocks:[0],sights:guns.map(g=>g.stock||0),credits:1500,ammo:rounds.map((n,i)=>i?0:n),loaded:guns.map(g=>g.mag),reload:0,meds:1,gloo:2,healing:0,nextShot:0}
       })
       lobby(r)

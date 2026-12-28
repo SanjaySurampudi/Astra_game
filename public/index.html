@@ -30,12 +30,12 @@
 <label for="code">Room passcode</label><input id="code" maxlength="4" inputmode="numeric" placeholder="4-digit code" pattern="[0-9]{4}" autocomplete="off">
 <div class="row"><button class="gold" id="join">Join room <strong>→</strong></button><button type="button" id="create">＋ Create room</button></div>
 </form>
-<div id="waiting" hidden><label>Room passcode</label><div class="row"><b id="pin"></b><button id="copy">Copy link</button></div><fieldset id="rules"><legend>Room settings</legend><label><input type="checkbox" id="safeZone">Shrinking zone</label><label><input type="checkbox" id="walls">Unlimited Gloo Walls</label><label><input type="checkbox" id="ammo">Unlimited ammo</label><label><input type="checkbox" id="shop">Gun shop</label></fieldset><div id="roster"></div><button id="roomHUD" class="customize">Edit control HUD</button><div class="row"><button class="gold" id="start">Start match</button><button id="leave">Leave room</button></div><button class="link" id="closeRoom" hidden>Close room for everyone</button></div>
+<div id="waiting" hidden><label>Room passcode</label><div class="row"><b id="pin"></b><button id="copy">Copy link</button></div><fieldset id="rules"><legend>Room settings</legend><label><input type="checkbox" id="teams">Team X vs Team Y</label><label><input type="checkbox" id="safeZone">Shrinking zone</label><label><input type="checkbox" id="walls">Unlimited Gloo Walls</label><label><input type="checkbox" id="ammo">Unlimited ammo</label><label><input type="checkbox" id="shop">Gun shop</label></fieldset><div id="capacity"></div><div id="roster"></div><button id="roomHUD" class="customize">Edit control HUD</button><div class="row"><button class="gold" id="start">Start match</button><button id="leave">Leave room</button></div><button class="link" id="closeRoom" hidden>Close room for everyone</button></div>
 <div role="status" id="message">Loading island…</div>
 </section>
-<footer><i></i> <span id="connection">Connecting</span><button class="wideMode">Landscape</button><button class="customize">Custom HUD</button><button id="keys">Controls</button></footer>
+<footer><i></i> <span id="connection">Connecting</span><button class="customize">Custom HUD</button><button id="keys">Controls</button></footer>
 </main>
-<dialog id="modal"><button id="close" aria-label="Close">×</button><h2 id="heading"></h2><div class="row" id="phoneMenu" hidden><button class="wideMode">Landscape</button><button class="customize">Custom HUD</button></div><button id="tuneGuide" hidden>Graphics &amp; sensitivity</button><div id="market" hidden></div><div id="details"></div><div id="matchActions" hidden><button id="quitRound">Leave room</button><button id="endRoom">Close room</button></div>
+<dialog id="modal"><button id="close" aria-label="Close">×</button><h2 id="heading"></h2><div class="row" id="phoneMenu" hidden><button class="customize">Custom HUD</button></div><button id="tuneGuide" hidden>Graphics &amp; sensitivity</button><div id="market" hidden></div><div id="details"></div><div id="matchActions" hidden><button id="quitRound">Leave room</button><button id="endRoom">Close room</button></div>
 <form id="tuning" hidden>
 <div id="video"><label>Graphics <select id="quality"><option value="smooth">Smooth</option><option value="standard">Standard</option><option value="ultra">Ultra</option></select></label><label><input type="checkbox" id="showFPS">Show FPS</label></div><div id="sliders"></div><div class="row"><button type="button" id="standard">Defaults</button><button class="gold" id="saveTune">Save</button></div>
 <p id="tuneStatus" role="status"></p></form></dialog>
@@ -61,8 +61,7 @@
 <label>Opacity <input id="alphaControl" type="range" min="30" max="100" step="5"></label>
 <button id="dock" aria-label="Move toolbar">⇅</button><button id="importLocal" hidden>Use device HUD</button><button id="defaults">Reset</button><button id="cancelLayout">Cancel</button><button class="gold" id="saveLayout">Save</button>
 </section>
-<section id="rotate" hidden><div><h2>Rotate your phone</h2><p>Turn sideways for a wider view. If needed, turn off rotation lock.</p>
-<button class="wideMode gold">Landscape</button><button id="stay">Use portrait instead</button></div></section>
+<section id="rotate" role="status"><div><h2>Turn your screen sideways</h2><p>Astra Island requires landscape. Rotate your device or widen your window to continue.</p></div></section>
 <section id="result" hidden><h2 id="title"></h2><p id="score"></p><p id="saved"></p><button class="gold" id="back">Back to room</button></section>
 <script type="module" src="/js/main.js"></script>
 </body></html>

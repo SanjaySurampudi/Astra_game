@@ -770,7 +770,7 @@ export function shoulderCamera(camera){
     }
     terrain.forEach(clip)
     for(const wall of walls)wall.parts.forEach(clip)
-    for(const q of players)if(q.id!==p.id&&q.hp){
+    for(const q of players)if(q.id!==p.id&&q.hp&&(!p.team||p.team!==q.team)){
       focus=Math.min(focus,...hitDistances(q,eye,forward))
     }
     // Retract immediately at obstructions and ease back out after clearing them.

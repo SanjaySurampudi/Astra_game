@@ -50,7 +50,7 @@ export function hud(state,p,utility){
   }
   ctx.lineWidth=2
   if(radius!=null)circle(0,0,radius,'#65eaff',true)
-  for(const q of players)if(q.hp&&q!==p)circle(q.x,q.z,2.6,'#ff6947')
+  for(const q of players)if(q.hp&&q!==p)circle(q.x,q.z,2.6,p.team&&p.team===q.team?'#41e5ff':'#ff6947')
   ctx.translate(p.x,p.z);ctx.rotate(p.yaw)
   ctx.fillStyle='#ffdf33';ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(6,6);ctx.lineTo(-6,6);ctx.fill()
   const gun=guns[p.slot],loaded=p.loaded[p.slot]
@@ -63,7 +63,9 @@ export function hud(state,p,utility){
   if($('store').textContent!==label)$('store').textContent=label
   $('store').hidden=!state.rules.shop||!p.hp
   const walls=state.rules.walls?'∞':p.gloo
-  $('counts').textContent=players.filter(q=>q.hp).length+' alive   •   '+p.kills+' kills'
+  const alive=players.filter(q=>q.hp)
+  const allies=alive.filter(q=>q.team===p.team).length
+  $('counts').textContent=(p.team?'Team '+p.team+'   '+allies+' vs '+(alive.length-allies):alive.length+' alive')+'   •   '+p.kills+' kills'
   $('hp').textContent='HP  '+p.hp+' / 100'
   $('bar').value=p.hp
   $('treatment').hidden=!p.healing
@@ -95,10 +97,10 @@ export function hud(state,p,utility){
   $('zone').textContent=radius==null?'Zone off':Math.hypot(p.x,p.z)>radius?'Outside zone':remaining<=10?'Shrinking '+remaining+'s':'Zone in '+(remaining-10)+'s'
   $('prompt').textContent=!p.hp?'Eliminated • Waiting for results':mobile||document.pointerLockElement?'':'Click to capture mouse'
 }
-export function results(me,winner,rows){
+export function results(me,winner,rows,winningTeam){
   const p=rows.find(q=>q.username===me.username)
-  $('title').textContent=winner===me.id?'BOOYAH!':'Placement #'+p.placement
-  $('score').textContent=p.kills+' kills  •  '+p.survival_seconds+'s survived'+(winner?'  •  Winner: '+rows.find(q=>q.placement===1).username:'  •  Solo match ended')
+  $('title').textContent=(winningTeam?winningTeam===me.team:winner===me.id)?'BOOYAH!':'Placement #'+p.placement
+  $('score').textContent=p.kills+' kills  •  '+p.survival_seconds+'s survived'+(winningTeam?'  •  Team '+winningTeam+' wins':winner?'  •  Winner: '+rows.find(q=>q.placement===1).username:'  •  Solo match ended')
   $('saved').textContent='Saving…'
   $('result').hidden=false
 }
@@ -112,9 +114,9 @@ export function mobileLayout(input,inMatch){
   const pad=desktop?$('hud'):$('touch')
   const items=desktop?['map','zone','health','rounds','counts','gear','hints'].map($):[...pad.children]
   const keyOf=el=>desktop?el.id:el.dataset.action||'weapons'
-  const storage=()=>desktop?'desktopHUD':innerWidth>=innerHeight?'wide':'tall'
+  const storage=()=>desktop?'desktopHUD':'wide'
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
-  let editing=false,drag=null,selected,portraitOK=false,wideRequested=true
+  let editing=false,drag=null,selected
   let key=storage(),draft={},drafts={}
   function deviceLayout(){
     try{return JSON.parse(localStorage.getItem('astra.hud.'+key+'.v1'))||{}}catch{return {}}
@@ -168,30 +170,25 @@ export function mobileLayout(input,inMatch){
         choose(selected)
       }
     }
-    if(innerWidth>=innerHeight)portraitOK=false
+
     if(editing)$('importLocal').hidden=!signedIn()||!Object.keys(deviceLayout()).length
-    $('rotate').hidden=!mobile()||portraitOK||innerWidth>=innerHeight||!(editing||inMatch()||wideRequested)
+    if(innerWidth<=innerHeight){
+      input.clear()
+      document.exitPointerLock?.()
+    }
     if(!$('hud').hidden)apply()
   }
   async function landscape(){
     if(!mobile())return
-    wideRequested=true
-    portraitOK=false
     $('modal').close()
     input.clear()
     refresh()
     try{
       if(!document.fullscreenElement)await document.documentElement.requestFullscreen?.({navigationUI:'hide'})
     }catch{}
-    try{if(wideRequested)await screen.orientation?.lock?.('landscape')}catch{}
+    try{await screen.orientation?.lock?.('landscape')}catch{}
     refresh()
   }
-  function unlock(){
-    wideRequested=false
-    try{screen.orientation?.unlock?.()}catch{}
-    $('rotate').hidden=true
-  }
-  $('stay').onclick=()=>{portraitOK=true;unlock()}
   function open(){
     $('modal').close()
     input.clear()
@@ -237,7 +234,7 @@ export function mobileLayout(input,inMatch){
     refresh()
   }
   for(const b of document.querySelectorAll('.customize'))b.onclick=open
-  for(const b of document.querySelectorAll('.wideMode'))b.onclick=landscape
+
   $('dock').onclick=()=>tools.classList.toggle('bottom')
   $('importLocal').onclick=()=>{draft=deviceLayout();apply();choose(selected);$('editTip').textContent='Save to sync'}
   $('defaults').onclick=()=>{draft={};apply();choose(selected);$('editTip').textContent='Defaults • save to keep'}
@@ -270,7 +267,7 @@ export function mobileLayout(input,inMatch){
   window.addEventListener('resize',refresh)
   window.addEventListener('keydown',e=>{if(editing&&e.key==='Escape')close()})
   refresh()
-  return {refresh,landscape,close,unlock,blocked:()=>editing||!$('rotate').hidden}
+  return {refresh,landscape,close,blocked:()=>editing||innerWidth<=innerHeight}
 }
 
 // The lens is drawn only when the optic or viewport changes.
