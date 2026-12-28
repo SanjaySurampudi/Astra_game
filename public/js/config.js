@@ -113,3 +113,26 @@ export function clearLine(from,to,walls){
   for(const w of walls)for(const b of w.parts)if(ray(from,dir,b)<1)return false
   return true
 }
+
+const axis=n=>Number.isFinite(n)?Math.max(-1,Math.min(n,1)):0
+export function crawlSpace(walls,x,z){
+  const overlap=b=>b.y<1&&Math.hypot(Math.max(0,Math.abs(x-b.x)-b.w/2),Math.max(0,Math.abs(z-b.z)-b.d/2))<.95
+  return !terrain.some(overlap)&&!walls.some(w=>w.parts.some(overlap))
+}
+export function moveHorizontal(p,u,walls){
+  const x=axis(u.right), z=axis(u.forward), length=Math.hypot(x,z)
+  const speed=(p.flat?1.35:p.crouch||p.aim?CROUCH:p.sprint?SPRINT:SPEED)/Math.max(1,length)
+  const s=Math.sin(p.yaw), c=Math.cos(p.yaw)
+  const free=(a,b)=>Math.hypot(a,b)<LIMIT&&!blocked(a,b,p.y,terrain)&&!walls.some(w=>blocked(a,b,p.y,w.parts))
+  const reversing=(x*c+z*s)*p.vx+(x*s-z*c)*p.vz<0
+  const response=p.y?3.4:!length?17:reversing?11:p.sprint?7.2:10.5
+  const gain=1-Math.exp(-response/HZ)
+  p.vx+=((x*c+z*s)*speed-p.vx)*gain
+  p.vz+=((x*s-z*c)*speed-p.vz)*gain
+  const nx=p.x+p.vx/HZ,nz=p.z+p.vz/HZ
+  if(free(nx,p.z)&&(!p.flat||crawlSpace(walls,nx,p.z)))p.x=nx
+  else p.vx=0
+  if(free(p.x,nz)&&(!p.flat||crawlSpace(walls,p.x,nz)))p.z=nz
+  else p.vz=0
+  p.moving=Math.hypot(p.vx,p.vz)>.1
+}

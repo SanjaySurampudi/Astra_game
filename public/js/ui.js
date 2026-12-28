@@ -178,17 +178,25 @@ export function mobileLayout(input,inMatch){
     }
     if(!$('hud').hidden)apply()
   }
+  const root=document.documentElement
+  let entering=false,entered=false
   async function landscape(){
-    if(!mobile())return
-    $('modal').close()
-    input.clear()
-    refresh()
+    if(entered||entering)return
+    entering=true
     try{
-      if(!document.fullscreenElement)await document.documentElement.requestFullscreen?.({navigationUI:'hide'})
-    }catch{}
-    try{await screen.orientation?.lock?.('landscape')}catch{}
-    refresh()
+      if(!document.fullscreenElement&&!document.webkitFullscreenElement){
+        if(root.requestFullscreen)await root.requestFullscreen({navigationUI:'hide'})
+        else if(root.webkitRequestFullscreen)root.webkitRequestFullscreen()
+      }
+      entered=!!(document.fullscreenElement||document.webkitFullscreenElement)
+      if(entered&&mobile())await screen.orientation?.lock?.('landscape')
+    }catch{}finally{entering=false}
   }
+  // Restricted browsers grant fullscreen only during a trusted interaction.
+  landscape()
+  for(const event of ['click','keydown'])window.addEventListener(event,e=>{
+    if(e.isTrusted&&e.key!=='Escape')landscape()
+  },true)
   function open(){
     $('modal').close()
     input.clear()
@@ -267,7 +275,7 @@ export function mobileLayout(input,inMatch){
   window.addEventListener('resize',refresh)
   window.addEventListener('keydown',e=>{if(editing&&e.key==='Escape')close()})
   refresh()
-  return {refresh,landscape,close,blocked:()=>editing||innerWidth<=innerHeight}
+  return {refresh,close,blocked:()=>editing||innerWidth<=innerHeight}
 }
 
 // The lens is drawn only when the optic or viewport changes.

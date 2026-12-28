@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { saveMatch,readRooms,persistRoom } from './db.js'
-import { clearLine,ZONE_SECONDS,attachments,capacity,optics,prices,rounds,HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
+import { moveHorizontal,crawlSpace,clearLine,ZONE_SECONDS,attachments,capacity,optics,prices,rounds,HZ,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
 
 const live=r=>r.players.filter(p=>p.hp>0)
 const clamp=(n,m=1)=>Number.isFinite(n)?Math.max(-m,Math.min(n,m)):0
@@ -124,9 +124,8 @@ function move(r,p){
     }
   }
   p.aim=!!u.aim&&guns[p.slot].pellets===1
-  const space=(x,z)=>!terrain.some(b=>overlap(x,z,b))&&!r.walls.some(w=>w.parts.some(b=>overlap(x,z,b)))
   const overlap=(x,z,b)=>b.y<1&&Math.hypot(Math.max(0,Math.abs(x-b.x)-b.w/2),Math.max(0,Math.abs(z-b.z)-b.d/2))<.95
-  p.prone=!!u.prone&&!p.y&&space(p.x,p.z)
+  p.prone=!!u.prone&&!p.y&&crawlSpace(r.walls,p.x,p.z)
   p.flat=Math.max(0,Math.min(1,p.flat+(p.prone?1:-1)*3/HZ))
   p.crouch=!!u.crouch && !p.y&&!p.flat
   p.sprint=!p.healing && !!u.sprint && !p.aim && !p.crouch && !p.flat && !u.fire
@@ -150,21 +149,8 @@ function move(r,p){
   p.vy-=17/HZ
   p.y=Math.max(0,p.y+p.vy/HZ)
   if(!p.y)p.vy=0
-  const x=clamp(u.right), z=clamp(u.forward), length=Math.hypot(x,z)
-  const speed=(p.flat?1.35:p.crouch||p.aim?CROUCH:p.sprint?SPRINT:SPEED)/Math.max(1,length)
-  const s=Math.sin(p.yaw), c=Math.cos(p.yaw)
-  const free=(a,b)=>Math.hypot(a,b)<LIMIT&&!blocked(a,b,p.y,terrain)&&!r.walls.some(w=>blocked(a,b,p.y,w.parts))
-  const reversing=(x*c+z*s)*p.vx+(x*s-z*c)*p.vz<0
-  const response=p.y?3.4:!length?17:reversing?11:p.sprint?7.2:10.5
-  const gain=1-Math.exp(-response/HZ)
-  p.vx+=((x*c+z*s)*speed-p.vx)*gain
-  p.vz+=((x*s-z*c)*speed-p.vz)*gain
-  const nx=p.x+p.vx/HZ,nz=p.z+p.vz/HZ
-  if(free(nx,p.z)&&(!p.flat||space(nx,p.z)))p.x=nx
-  else p.vx=0
-  if(free(p.x,nz)&&(!p.flat||space(p.x,nz)))p.z=nz
-  else p.vz=0
-  p.moving=Math.hypot(p.vx,p.vz)>.1
+  moveHorizontal(p,u,r.walls)
+  if(Number.isSafeInteger(u.seq))p.ack=u.seq
   if(u.frag)throwFrag(r,p)
   u.frag=false
   if(u.wall&&(p.gloo||r.rules.walls)&&r.time>=(p.wallReady||0)){
@@ -267,9 +253,9 @@ function broadcast(r){
   const equipment=[],players=[]
   for(const p of r.players){
     const {id,x,y,z,yaw,pitch,vx,vz,hp,slot,flat,crouch,prone,sprint,moving,aim,healing,reload,
-      pushOff,takeoff,lastThrow,lastHit,lastPickup,kills}=p
+      ack,pushOff,takeoff,lastThrow,lastHit,lastPickup,kills}=p
     players.push({id,x,y,z,yaw,pitch,vx,vz,hp,slot,flat,crouch,prone,sprint,moving,aim,healing,reload,
-      pushOff,takeoff,lastThrow,lastHit,lastPickup,kills})
+      ack,pushOff,takeoff,lastThrow,lastHit,lastPickup,kills})
     const {owned,credits,mods,sights,parts,unlocks,ammo,loaded,meds,gloo,frags}=p
     const gear={id,owned,credits,mods,sights,parts,unlocks,ammo,loaded,meds,gloo,frags}
     const signature=JSON.stringify(gear)
@@ -541,7 +527,15 @@ export async function manageRooms(io){
       lobby(r)
     })
   })
-  setInterval(()=>{
+  // Anchor the next tick to elapsed time so timer delays don't accumulate.
+  const step=1000/HZ
+  let deadline=performance.now()+step
+  function simulate(){
     for(const r of rooms.values())if(r.phase==='playing')tick(r)
-  },1000/HZ).unref()
+    const now=performance.now()
+    deadline+=step
+    if(deadline<now-step)deadline=now+step
+    setTimeout(simulate,Math.max(1,deadline-now)).unref()
+  }
+  setTimeout(simulate,step).unref()
 }

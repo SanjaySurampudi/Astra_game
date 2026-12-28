@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {clearLine,eyePoint,hitDistances,attachments,optics,HZ,prices,guns,rounds} from './config.js'
+import {moveHorizontal,clearLine,eyePoint,hitDistances,attachments,optics,HZ,prices,guns,rounds} from './config.js'
 import {arena} from './arena.js'
 import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
@@ -51,10 +51,12 @@ window.addEventListener('resize',resize)
 const sound=gameAudio(),units=new Map(),follow=shoulderCamera(camera)
 let seat,roomInfo,socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
 const active=()=>!!me?.hp&&!ended&&!$('modal').open&&!layout.blocked()
-function assist(yaw,pitch){
+function assist(yaw,pitch,opening=false){
+  if(!active()||me.healing||me.reload)return
+  const power=optics[currentSight()].power
   const from=eyePoint(me),c=Math.cos(pitch)
   const dir={x:Math.sin(yaw)*c,y:Math.sin(pitch),z:-Math.cos(yaw)*c}
-  let best=Math.cos(.06),target
+  let best=Math.cos(opening ? .105 : .075/power),target
   for(const q of state.players){
     if(q===me||!q.hp||me.team&&q.team===me.team)continue
     const to=eyePoint(q)
@@ -106,16 +108,33 @@ function reset(error='',stay=false){
   if(stay&&roomInfo)renderRoom(roomInfo)
 }
 let nextHud=0
+// Replay only control samples that the server hasn't processed yet.
+const pending=[],predicted={}
+let seq=0
+function predict(u){
+  predicted.yaw=u.yaw
+  predicted.aim=u.aim
+  predicted.crouch=u.crouch&&!predicted.y&&!predicted.flat
+  predicted.sprint=u.sprint&&!u.aim&&!u.fire&&!predicted.crouch&&!predicted.flat&&!predicted.healing
+  moveHorizontal(predicted,u,state.walls)
+}
 function sync(s){
   if(!state)nextHud=0
   if(s.rules){
+    pending.length=0
     state=s
     me=s.players.find(p=>p.id===seat)
+    seq=Math.max(seq,me?.ack||0)
     map.sync(s)
   }else{
     for(let i=0;i<s.players.length;i++)Object.assign(state.players[i],s.players[i])
     state.time=s.time;state.radius=s.radius;state.grenades=s.grenades
     s=state
+  }
+  if(me){
+    Object.assign(predicted,me)
+    while(pending.length&&pending[0].seq<=(me.ack||0))pending.shift()
+    if(me.hp&&!ended)for(const u of pending)predict(u)
   }
   // Redraw the radar and HUD at 15 Hz while retaining 30 Hz world snapshots.
   if(me&&(ended||s.time>=nextHud)){
@@ -272,7 +291,6 @@ async function enter(create){
   const pin=$('code').value
   if(!create&&!/^\d{4}$/.test(pin))return message('Enter a four-digit code or create a room.')
   sound.unlock()
-  if(mobile)layout.landscape()
   $('create').disabled=$('join').disabled=true
   message('Connecting…')
   try{
@@ -535,7 +553,15 @@ if(callback.has('code')||callback.has('error')||location.hash.includes('error=')
 }else mode()
 setInterval(()=>{
   if(!me?.hp||ended||!socket?.connected)return
+  input.track()
   const u=input.read()
+  u.seq=++seq
+  pending.push(u)
+  if(pending.length>6){
+    pending.shift()
+    Object.assign(predicted,me)
+    for(const sample of pending)predict(sample)
+  }else predict(u)
   const action=u.trigger||u.wall||u.frag||u.jump||u.reload||u.heal||u.slot!==undefined
   const channel=action?socket:socket.volatile
   channel.emit('input',u)
@@ -570,12 +596,13 @@ function frame(now){
     const elapsed=actor.elapsed
     actor.elapsed=0
     const {x,y,z,yaw,flat}=pose
-    Object.assign(pose,p)
-    const rate=p===me?42:22
+    const source=p===me&&p.hp&&!ended?predicted:p
+    Object.assign(pose,source)
+    const rate=p===me?34:22
     pose.flat=T.MathUtils.damp(flat||0,p.flat||0,28,elapsed)
-    pose.x=T.MathUtils.damp(x,p.x,rate,elapsed)
+    pose.x=T.MathUtils.damp(x,source.x,rate,elapsed)
     pose.y=T.MathUtils.damp(y,p.y,rate,elapsed)
-    pose.z=T.MathUtils.damp(z,p.z,rate,elapsed)
+    pose.z=T.MathUtils.damp(z,source.z,rate,elapsed)
     pose.yaw=yaw+Math.atan2(Math.sin(p.yaw-yaw),Math.cos(p.yaw-yaw))*(1-Math.exp(-rate*elapsed))
     if(p===me)Object.assign(pose,view)
     unit.update(pose,elapsed,state.time,quality===presets.smooth||distance2>1600,distance2>2500)

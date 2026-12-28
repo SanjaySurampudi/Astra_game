@@ -149,7 +149,7 @@ export function controls(canvas,active,sight,cycle,mods,scopeAllowed,assist,stoc
     toggle('scope',aim)
     if(aim){
       sprint=false;toggle('sprint',false)
-      const target=assist(yaw,pitch)
+      const target=assist(yaw,pitch,true)
       if(target){yaw=target.yaw;pitch=target.pitch}
     }
   }
@@ -284,6 +284,14 @@ export function controls(canvas,active,sight,cycle,mods,scopeAllowed,assist,stoc
   listen(window,'keyup',e=>held.delete(e.code))
   return {
     clear,reset(angle){clear();yaw=angle;pitch=0},
+    track(){
+      if(!aim||!scopeAllowed()||utility)return
+      const target=assist(yaw,pitch)
+      if(!target)return
+      const delta=target.yaw-yaw
+      yaw+=Math.atan2(Math.sin(delta),Math.cos(delta))*.36
+      pitch+=(target.pitch-pitch)*.36
+    },
     view(){if(aim&&!scopeAllowed())scope(false);return {yaw,pitch,aim,utility}},
     read(){
       const packet={yaw,pitch,aim,fire:fire||!!actions.trigger,crouch,prone,slot,...actions,
