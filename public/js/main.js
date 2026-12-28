@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {attachments,optics,HZ,prices,guns,rounds} from './config.js'
+import {clearLine,eyePoint,hitDistances,attachments,optics,HZ,prices,guns,rounds} from './config.js'
 import {arena} from './arena.js'
 import {soldier,shoulderCamera} from './character.js'
 import {controls,tracers,labels} from './weapons.js'
@@ -14,8 +14,8 @@ const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1,.055,500)
 const qualityKey=mobile?'mobileQuality':'desktopQuality'
 const defaultQuality=mobile?'smooth':'standard'
 const presets={
-  smooth:{pixels:mobile?480000:920000,range:34,dpr:1},
-  standard:{pixels:mobile?880000:1600000,range:58,dpr:1.35},
+  smooth:{pixels:mobile?390000:800000,range:34,dpr:1},
+  standard:{pixels:mobile?720000:1350000,range:58,dpr:1.35},
   ultra:{pixels:mobile?1600000:3100000,range:105,dpr:2}
 }
 let quality=presets[defaultQuality],scale=1,frames=0,sample=0,slow=0,fast=0
@@ -34,8 +34,8 @@ function measure(now){
   frames=0;sample=now
   slow=fps<49?slow+1:0
   fast=fps>=58?fast+1:0
-  if(slow>=3&&scale>.73||fast>=7&&scale<1){
-    scale=Math.max(.73,Math.min(1,scale+(slow?-.09:.09)))
+  if(slow>=2&&scale>.64||fast>=7&&scale<1){
+    scale=Math.max(.64,Math.min(1,scale+(slow?-.09:.09)))
     slow=fast=0
     resize()
   }
@@ -51,8 +51,28 @@ window.addEventListener('resize',resize)
 const sound=gameAudio(),units=new Map(),follow=shoulderCamera(camera)
 let seat,roomInfo,socket,state,me,map,effects,ended=false,muted=false,code,noticeTimer
 const active=()=>!!me?.hp&&!ended&&!$('modal').open&&!layout.blocked()
-const currentSight=()=>me?.hp&&!me.reload&&!me.healing?me.sights[me.slot]:0
-const input=controls(canvas,active,currentSight,cycleSight,()=>shop(true))
+function assist(yaw,pitch){
+  const from=eyePoint(me),c=Math.cos(pitch)
+  const dir={x:Math.sin(yaw)*c,y:Math.sin(pitch),z:-Math.cos(yaw)*c}
+  let best=Math.cos(.06),target
+  for(const q of state.players){
+    if(q===me||!q.hp)continue
+    const to=eyePoint(q)
+    to.y-=q.flat>.5?.08:q.crouch?.28:.38
+    const x=to.x-from.x,y=to.y-from.y,z=to.z-from.z,d=Math.hypot(x,y,z)
+    if(!d||d>guns[me.slot].range)continue
+    const score=(dir.x*x+dir.y*y+dir.z*z)/d
+    if(score<=best||!clearLine(from,to,state.walls))continue
+    best=score
+    target={yaw:Math.atan2(x,-z),pitch:Math.atan2(y,Math.hypot(x,z))}
+  }
+  if(target&&state.players.some(q=>q!==me&&q.hp&&Math.min(...hitDistances(q,from,dir))<guns[me.slot].range))return
+  return target
+}
+const scopeAllowed=()=>!!me&&guns[me.slot].pellets===1
+const stock=kind=>kind==='wall'?me.gloo||state.rules.walls:me.frags
+const currentSight=()=>scopeAllowed()&&me.hp&&!me.reload&&!me.healing?me.sights[me.slot]:0
+const input=controls(canvas,active,currentSight,cycleSight,()=>shop(true),scopeAllowed,assist,stock)
 const layout=mobileLayout(input,()=>!!state&&!ended)
 function message(text){$('message').textContent=text}
 function notice(text){
@@ -89,12 +109,18 @@ function reset(error='',stay=false){
 let nextHud=0
 function sync(s){
   if(!state)nextHud=0
-  state=s
-  me=s.players.find(p=>p.id===seat)
-  map.sync(s)
+  if(s.rules){
+    state=s
+    me=s.players.find(p=>p.id===seat)
+    map.sync(s)
+  }else{
+    for(let i=0;i<s.players.length;i++)Object.assign(state.players[i],s.players[i])
+    state.time=s.time;state.radius=s.radius;state.grenades=s.grenades
+    s=state
+  }
   // Redraw the radar and HUD at 15 Hz while retaining 30 Hz world snapshots.
   if(me&&(ended||s.time>=nextHud)){
-    hud(s,me)
+    hud(s,me,input.view().utility)
     nextHud=s.time+1/15-.001
   }
 }
@@ -124,11 +150,25 @@ function renderRoom(data){
   $('rules').disabled=!host||data.phase!=='waiting'
   for(const key of ['walls','ammo','shop'])$(key).checked=data.rules[key]
   $('closeRoom').hidden=!host
-  $('start').disabled=!host||data.phase!=='waiting'||data.players.filter(p=>p.online).length<2
+  $('start').disabled=!host||data.phase!=='waiting'
+  $('safeZone').checked=data.rules.zone
+  $('start').textContent=data.players.filter(p=>p.online).length===1?'Play vs 3 bots':'Start match'
   message(data.phase==='playing'?'Round in progress. You’re in the next round.':data.phase==='saving'?'Recording results…':
     !host?'Waiting for the host…':$('start').disabled?'Waiting for another player…':'')
 }
 const handlers={
+  world({equipment,walls,loot}){
+    if(!me||ended)return
+    for(const gear of equipment){
+      const p=state.players.find(q=>q.id===gear.id)
+      if(p)Object.assign(p,gear)
+    }
+    if(walls){state.walls=walls;state.loot=loot;map.sync(state)}
+  },
+  blast(e){
+    if(!me||ended)return
+    map.blast(e);sound.blast(Math.hypot(e.x-me.x,e.z-me.z))
+  },
   seat:id=>{seat=id},
   removed:reason=>reset(reason),
   connect_error:e=>{
@@ -336,9 +376,9 @@ function guide(){
   document.exitPointerLock?.()
   const touch=document.body.classList.contains('mobile')
   const tips=touch?
-    'Left stick   Move • Sprint starts or stops auto-run\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nAim / Crouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall   Deploy cover\nScope   Cycle sights • Mods   Attachments\nWeapon bar   Tap to equip • Reload   Refill magazine':
-    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\nQ   Cycle sights      T   Attachments\n1–8   Select weapon      R   Reload\nH   Heal (stay still 3s)      G   Deploy Gloo Wall'
-  modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk near loot to equip it. Buy or B opens the armory. Equip optics on your current weapon, then use Aim or right-click. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
+    'Left stick   Move • Sprint starts or stops auto-run\nDrag the scene   Look around\nHold Fire   Shoot • drag to track\nCrouch / Prone   Tap to toggle\nJump   Leap over low obstacles\nHeal   Stay still for 3s • Wall / Frag   Select then Fire\nScope   Tap to zoom, hold to cycle • Mods   Attachments\nWeapon bar   Tap to equip • Reload   Refill magazine':
+    'Click the scene to capture your mouse.\nEsc releases it. Press ? for this guide.\n\nWASD   Move      Shift   Sprint\nSpace   Jump      C   Crouch      Z   Prone\nLeft click   Shoot      Right click   Aim\nQ   Cycle sights      T   Attachments\n1–8   Select weapon      R   Reload\nH   Heal (stay still 3s)      G Wall / F Frag, then click'
+  modal('Controls',tips+'\n\nStay still for 3 seconds to heal. Walk near loot to equip it. Buy or B opens the armory. Equip optics on your current weapon, then use Scope or right-click. Stay inside the zone.'+(state?'\nThe match continues while this guide is open.':''))
 }
 const sliders={mouseLook:'Mouse camera',touchLook:'Touch camera'}
 for(const optic of optics){
@@ -352,9 +392,9 @@ for(const [id,name] of Object.entries(sliders)){
   $('sliders').append(row)
   $(id).oninput=()=>row.querySelector('output').value=$(id).value+'%'
 }
-$('rules').onchange=()=>socket.emit('rules',{walls:$('walls').checked,ammo:$('ammo').checked,shop:$('shop').checked})
+$('rules').onchange=()=>socket.emit('rules',{zone:$('safeZone').checked,walls:$('walls').checked,ammo:$('ammo').checked,shop:$('shop').checked})
 function cycleSight(){
-  if(active())socket.emit('cycleSight')
+  if(active()&&scopeAllowed())socket.emit('cycleSight')
 }
 function shop(modsOnly=false){
   if(!active())return
@@ -367,7 +407,8 @@ function shop(modsOnly=false){
   title.textContent='Optics  /  '+guns[slot].name+'  ·  '+me.credits+' CR'
   $('market').replaceChildren(title)
   if(modsOnly)title.textContent=guns[slot].name+'  /  '+me.credits+' CR'
-  if(!modsOnly)for(const [id,optic] of optics.entries()){
+  if(!scopeAllowed())title.textContent=guns[slot].name+" • Hip fire only"
+  if(!modsOnly&&scopeAllowed())for(const [id,optic] of optics.entries()){
     const button=document.createElement('button')
     const mounted=me.sights[slot]===id
     const stock=guns[slot].stock===id
@@ -476,7 +517,13 @@ if(callback.has('code')||callback.has('error')||location.hash.includes('error=')
   $('account').hidden=true
   request('profile').then(showRooms).catch(e=>{forget();reset(e.message)})
 }else mode()
-setInterval(()=>{if(me?.hp&&!ended&&socket?.connected)socket.volatile.emit('input',input.read())},1000/HZ)
+setInterval(()=>{
+  if(!me?.hp||ended||!socket?.connected)return
+  const u=input.read()
+  const action=u.trigger||u.wall||u.frag||u.jump||u.reload||u.heal||u.slot!==undefined
+  const channel=action?socket:socket.volatile
+  channel.emit('input',u)
+},1000/HZ)
 
 let last=performance.now()
 function frame(now){
@@ -498,7 +545,7 @@ function frame(now){
     actor.elapsed=0
     const {x,y,z,yaw,flat}=pose
     Object.assign(pose,p)
-    const rate=p===me?24:16
+    const rate=p===me?42:22
     pose.flat=T.MathUtils.damp(flat||0,p.flat||0,28,elapsed)
     pose.x=T.MathUtils.damp(x,p.x,rate,elapsed)
     pose.y=T.MathUtils.damp(y,p.y,rate,elapsed)
@@ -510,7 +557,7 @@ function frame(now){
   const local=units.get(me.id)
   local.unit.root.visible=follow(local.pose,view,state.walls,dt,state.players)
   effects.update(dt)
-  map.update(state.time,state.radius,me,quality.range)
+  map.update(state.time,state.radius,me,quality.range,state.grenades,dt)
   if(!ended)measure(now)
   if(!ended)sound.update(me,state.radius,state.time)
   renderer.render(scene,camera)

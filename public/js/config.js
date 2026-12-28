@@ -1,4 +1,4 @@
-export const HZ=30, SPEED=5, SPRINT=8, CROUCH=2.7, LIMIT=99, ZONE_SECONDS=45
+export const HZ=30, SPEED=5, SPRINT=8, CROUCH=2.7, LIMIT=99, ZONE_SECONDS=25
 export const attachments=[
   {name:'Silencer',price:100,detail:'Quieter shots • no muzzle flash'},
   {name:'Foregrip',price:100,detail:'30% less spread and recoil'},
@@ -14,16 +14,16 @@ export const optics=[
 ]
 export const prices=[0,500,800,650,700,450,750,1100], rounds=[120,24,15,120,120,128,20,15]
 export const guns=[
-  {name:'AR',mag:30,reload:2,length:.78,kick:1,damage:21,interval:110,range:145,pellets:1,spread:.009},
+  {name:'AR',stock:1,mag:30,reload:2,length:.78,kick:1,damage:21,interval:110,range:145,pellets:1,spread:.009},
   {name:'Shotgun',mag:6,reload:2.6,length:.72,kick:1.6,damage:14,interval:740,range:25,pellets:8,spread:.085},
   {name:'Sniper',stock:3,mag:5,reload:2.8,length:1.03,kick:1.45,scope:true,damage:78,interval:1350,range:210,pellets:1,spread:0},
-  {name:'AK47',mag:30,reload:2.35,length:.77,kick:1.32,damage:29,interval:135,range:155,pellets:1,spread:.014},
-  {name:'M4A1',mag:30,reload:1.85,length:.74,kick:.78,damage:22,interval:95,range:165,pellets:1,spread:.006},
+  {name:'AK47',stock:1,mag:30,reload:2.35,length:.77,kick:1.32,damage:29,interval:135,range:155,pellets:1,spread:.014},
+  {name:'M4A1',stock:1,mag:30,reload:1.85,length:.74,kick:.78,damage:22,interval:95,range:165,pellets:1,spread:.006},
   {name:'MP40',mag:32,reload:1.65,length:.53,kick:.62,damage:17,interval:62,range:68,pellets:1,spread:.022},
   {name:'M1887',mag:2,reload:1.95,length:.69,kick:1.9,damage:16,interval:390,range:28,pellets:9,spread:.081},
   {name:'AWM',stock:4,mag:5,reload:3.05,length:1.13,kick:1.95,scope:true,damage:93,interval:1550,range:220,pellets:1,spread:0}
 ]
-export const zoneAt = t => Math.max(0,100-20*Math.floor(t/ZONE_SECONDS)-2*Math.max(0,t%ZONE_SECONDS-35))
+export const zoneAt = t => Math.max(0,100-20*Math.floor(t/ZONE_SECONDS)-2*Math.max(0,t%ZONE_SECONDS-(ZONE_SECONDS-10)))
 export const box=(x,z,w,d,h,kind,y=0)=>({x,z,w,d,h,kind,y})
 export const terrain=[], drops=[]
 const add=(...args)=>terrain.push(box(...args))
@@ -70,14 +70,17 @@ export function blocked(x,z,y,boxes){
     Math.abs(x-b.x)<b.w/2+.36 && Math.abs(z-b.z)<b.d/2+.36)
 }
 export function ray(origin,dir,b){
+  // Slab intersection on the camera and shot hot paths. No per-box arrays.
   let near=0,far=Infinity
-  for(const [axis,size,center] of [['x',b.w,b.x],['y',b.h,b.y+b.h/2],['z',b.d,b.z]]){
-    const delta=center-origin[axis], v=dir[axis]
+  for(let i=0;i<3;i++){
+    const delta=i===0?b.x-origin.x:i===1?b.y+b.h*.5-origin.y:b.z-origin.z
+    const v=i===0?dir.x:i===1?dir.y:dir.z
+    const half=.5*(i===0?b.w:i===1?b.h:b.d)
     if(Math.abs(v)<1e-8){
-      if(Math.abs(delta)>size/2)return Infinity
+      if(Math.abs(delta)>half)return Infinity
       continue
     }
-    const a=(delta-size/2)/v, c=(delta+size/2)/v
+    const a=(delta-half)/v,c=(delta+half)/v
     near=Math.max(near,Math.min(a,c))
     far=Math.min(far,Math.max(a,c))
     if(near>far)return Infinity
@@ -102,4 +105,11 @@ export function hitDistances(p,origin,dir){
   const aim={x:dir.x*c+dir.z*s,z:dir.z*c-dir.x*s,y:dir.y}
   const body=ray(local,aim,box(0,.13*t,.67,.58+.84*t,1.41-.95*t,'body',p.y))
   return [body,skull]
+}
+
+export function clearLine(from,to,walls){
+  const dir={x:to.x-from.x,y:to.y-from.y,z:to.z-from.z}
+  for(const b of terrain)if(ray(from,dir,b)<1)return false
+  for(const w of walls)for(const b of w.parts)if(ray(from,dir,b)<1)return false
+  return true
 }

@@ -122,7 +122,7 @@ export function model(parent,type,held=false){
 }
 
 // One-shot actions are consumed by the next network tick.
-export function controls(canvas,active,sight,cycle,mods){
+export function controls(canvas,active,sight,cycle,mods,scopeAllowed,assist,stock){
   function sensitivity(device){
     const optic=optics[sight()]
     return (setting(device+(aim?optic.key:'Look'))??100)/100/(aim?optic.power:1)
@@ -137,6 +137,31 @@ export function controls(canvas,active,sight,cycle,mods){
   function toggle(name,value){
     pad.querySelector('[data-action="'+name+'"]').classList.toggle('on',value)
   }
+  let utility='',scopeTimer=0
+  function select(kind=''){
+    utility=kind===utility?'':kind
+    if(utility&&!stock(utility))utility=''
+    if(utility){aim=false;fire=false;toggle('scope',false)}
+    for(const k of ['wall','grenade'])toggle(k,k===utility)
+  }
+  function scope(on){
+    aim=on&&scopeAllowed()&&!utility
+    toggle('scope',aim)
+    if(aim){
+      sprint=false;toggle('sprint',false)
+      const target=assist(yaw,pitch)
+      if(target){yaw=target.yaw;pitch=target.pitch}
+    }
+  }
+  function trigger(){
+    sprint=false;toggle('sprint',false)
+    if(utility){
+      actions[utility==='wall'?'wall':'frag']=true
+      select()
+    }else{
+      fire=true;actions.trigger=true
+    }
+  }
   function stance(kind){
     sprint=false;toggle('sprint',false)
     prone=kind==='prone'&&!prone
@@ -150,6 +175,7 @@ export function controls(canvas,active,sight,cycle,mods){
   function clear(){
     center()
     pointers.clear()
+    clearTimeout(scopeTimer);scopeTimer=0;utility=""
     for(const el of pad.querySelectorAll('.on'))el.classList.remove('on')
     held.clear()
     fire=aim=crouch=prone=sprint=false
@@ -176,6 +202,11 @@ export function controls(canvas,active,sight,cycle,mods){
     const p=pointers.get(e.pointerId)
     if(!p)return
     pointers.delete(e.pointerId)
+    if(p.action==='scope'){
+      if(scopeTimer&&e.type==='pointerup')scope(!aim)
+      clearTimeout(scopeTimer);scopeTimer=0
+      return
+    }
     if(p.action==='move')center()
     if(p.action==='fire')fire=false
     if(Number.isInteger(Number(p.action)))return
@@ -187,28 +218,29 @@ export function controls(canvas,active,sight,cycle,mods){
     const action=el.dataset.action||'look'
     if(el===canvas&&e.target!==canvas)return
     e.preventDefault()
-    if(action==='scope')return cycle()
+    if(action==='move'){sprint=false;toggle('sprint',false)}
+    if(action==='wall'||action==='grenade')return select(action)
     if(action==='mods')return mods()
     document.body.classList.add('mobile')
     if([...pointers.values()].some(p=>p.action===action))return
     el.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId,{action,x:e.clientX,y:e.clientY})
+    if(action==='scope'){
+      if(scopeAllowed())scopeTimer=setTimeout(()=>{scopeTimer=0;cycle()},410)
+      return
+    }
     if(action==='sprint'){
       const next=!sprint
       stance(null)
-      aim=false;toggle('aim',false)
+      scope(false)
       sprint=next;toggle(action,sprint)
-    }else if(action==='aim'){
-      sprint=false;toggle('sprint',false)
-      aim=!aim;toggle(action,aim)
-    }
-    else if(action==='crouch'||action==='prone')stance(action)
+    }else if(action==='crouch'||action==='prone')stance(action)
     else if(action!=='look'){
       if(action==='heal'||action==='fire'){sprint=false;toggle('sprint',false)}
       if(!Number.isInteger(Number(action)))toggle(action,true)
-      if(action==='fire'){fire=true;actions.trigger=true}
-      else if(['wall','heal','jump','reload'].includes(action))actions[action]=true
-      else if(action!=='move')slot=Number(action)
+      if(action==='fire')trigger()
+      else if(['heal','jump','reload'].includes(action))actions[action]=true
+      else if(action!=='move'){select();scope(false);slot=Number(action)}
     }
     drag(e)
   }
@@ -224,12 +256,12 @@ export function controls(canvas,active,sight,cycle,mods){
   listen(canvas,'mousedown',e=>{
     if(!active())return
     if(document.pointerLockElement!==canvas){canvas.requestPointerLock();return}
-    if(e.button===0){fire=true;actions.trigger=true}
-    if(e.button===2)aim=true
+    if(e.button===0)trigger()
+    if(e.button===2)scope(true)
   })
   listen(window,'mouseup',e=>{
     if(e.button===0)fire=false
-    if(e.button===2)aim=false
+    if(e.button===2)scope(false)
   })
   listen(window,'mousemove',e=>{
     if(!active()||document.pointerLockElement!==canvas)return
@@ -244,14 +276,15 @@ export function controls(canvas,active,sight,cycle,mods){
     if(e.code==='KeyZ')stance('prone')
     if(e.code==='KeyR')actions.reload=true
     if(e.code==='KeyH')actions.heal=true
-    if(e.code==='KeyG')actions.wall=true
+    if(e.code==='KeyG')select('wall')
+    if(e.code==='KeyF')select('grenade')
     if(e.code==='Space')actions.jump=true
-    if(/^Digit[1-8]$/.test(e.code))slot=Number(e.code.at(-1))-1
+    if(/^Digit[1-8]$/.test(e.code)){select();scope(false);slot=Number(e.code.at(-1))-1}
   })
   listen(window,'keyup',e=>held.delete(e.code))
   return {
     clear,reset(angle){clear();yaw=angle;pitch=0},
-    view(){return {yaw,pitch,aim}},
+    view(){if(aim&&!scopeAllowed())scope(false);return {yaw,pitch,aim,utility}},
     read(){
       const packet={yaw,pitch,aim,fire:fire||!!actions.trigger,crouch,prone,slot,...actions,
         sprint:sprint||held.has('ShiftLeft')||held.has('ShiftRight'),

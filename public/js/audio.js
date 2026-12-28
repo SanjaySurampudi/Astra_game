@@ -1,3 +1,4 @@
+import {ZONE_SECONDS} from './config.js'
 export function gameAudio(){
   let ctx,output,noise,nextStep=0,nextAlarm=0
   async function unlock(){
@@ -65,12 +66,12 @@ export function gameAudio(){
       sound('sine',105,55,.1,.14)
       nextStep=now+(p.prone?.72:p.crouch?.5:p.sprint?.235:.34)
     }
-    if((Math.hypot(p.x,p.z)>radius||time%45>=35)&&now>=nextAlarm){
+    if(radius!==null&&(Math.hypot(p.x,p.z)>radius||time%ZONE_SECONDS>=ZONE_SECONDS-10)&&now>=nextAlarm){
       sound('triangle',550,380,.28,.24)
       sound('triangle',550,380,.28,.24,.32)
       nextAlarm=now+2
     }
   }
-  return {unlock,shot,reload(){sound("noise",4700,900,.1,.42);sound("triangle",520,145,.08,.12,.12)},wall,hit,update,mute(on){if(output)output.gain.value=on?0:.36},
+  return {unlock,shot,blast(distance){const level=1/(1+.07*distance);sound("noise",3000,90,.8,level);sound("sine",115,27,.58,level)},reload(){sound("noise",4700,900,.1,.42);sound("triangle",520,145,.08,.12,.12)},wall,hit,update,mute(on){if(output)output.gain.value=on?0:.36},
     dispose(){return ctx?.close()}}
 }

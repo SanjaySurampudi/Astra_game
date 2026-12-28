@@ -92,7 +92,7 @@ function validSetting([key,value]){
     return inRange(value,10,250)
   if(!['wide','tall','desktopHUD'].includes(key)||!isRecord(value))return false
   return Object.entries(value).every(([name,item])=>
-    (key==='desktopHUD'?['map','zone','health','rounds','counts','gear','hints']:['move','fire','aim','jump','crouch','prone','wall','heal','weapons','sprint','reload','scope','mods']).includes(name)&&
+    (key==='desktopHUD'?['map','zone','health','rounds','counts','gear','hints']:['move','fire','aim','jump','crouch','prone','wall','heal','weapons','sprint','reload','scope','mods','grenade']).includes(name)&&
     isRecord(item)&&Object.keys(item).length===4&&inRange(item.x,0,1)&&inRange(item.y,0,1)&&
     inRange(item.size,75,175)&&inRange(item.alpha,30,100))
 }

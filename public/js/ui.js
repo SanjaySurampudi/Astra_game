@@ -38,7 +38,7 @@ function circle(x,y,r,color,stroke=false){
   if(stroke)ctx.stroke()
   else ctx.fill()
 }
-export function hud(state,p){
+export function hud(state,p,utility){
   const {players,time,radius}=state
   ctx.setTransform(1.5,0,0,1.5,160,160)
   ctx.fillStyle='#143752'
@@ -49,7 +49,7 @@ export function hud(state,p){
     ctx.fillRect(b.x-b.w/2,b.z-b.d/2,b.w,b.d)
   }
   ctx.lineWidth=2
-  circle(0,0,radius,'#65eaff',true)
+  if(radius!=null)circle(0,0,radius,'#65eaff',true)
   for(const q of players)if(q.hp&&q!==p)circle(q.x,q.z,2.6,'#ff6947')
   ctx.translate(p.x,p.z);ctx.rotate(p.yaw)
   ctx.fillStyle='#ffdf33';ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(6,6);ctx.lineTo(-6,6);ctx.fill()
@@ -58,7 +58,7 @@ export function hud(state,p){
   const supply=loaded+' / '+reserve+(p.reload?'  ·  Reloading '+(p.reload*gun.reload).toFixed(1)+'s':!loaded?'  ·  Empty':'')
   const mods=p.mods[p.slot]
   const tags=[mods&1?'S':'',mods&2?'F':'',mods&4?'M+':''].filter(Boolean).join(' ')
-  $('rounds').textContent=gun.name+(tags?' ['+tags+']':'')+(p.sights[p.slot]?' / '+optics[p.sights[p.slot]].name:'')+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
+  $('rounds').textContent=utility?(utility==='wall'?'Gloo Wall • Fire to place':'Frag • Fire to throw'):gun.name+(tags?' ['+tags+']':'')+(p.sights[p.slot]?' / '+optics[p.sights[p.slot]].name:'')+'  ·  '+supply+(p.sprint&&p.moving?'  /  Sprint':'')
   const label=(document.body.classList.contains('mobile')?'Buy':'B · Buy')+' '+p.credits
   if($('store').textContent!==label)$('store').textContent=label
   $('store').hidden=!state.rules.shop||!p.hp
@@ -73,6 +73,7 @@ export function hud(state,p){
   }
   const mobile=document.body.classList.contains('mobile')
   if(mobile){
+    document.querySelector('[data-action="scope"]').disabled=gun.pellets>1&&!document.body.classList.contains('editing')
     const list=p.owned
     const current=list.indexOf(p.slot)
     const choices=list.length>3?[list[(current+list.length-1)%list.length],p.slot,list[(current+1)%list.length]]:list
@@ -85,19 +86,19 @@ export function hud(state,p){
       btn.disabled=!document.body.classList.contains('editing')&&!p.owned.includes(i)
       btn.classList.toggle('selected',p.slot===i)
     }
-    for(const [name,num] of [['heal',p.meds],['wall',walls]]){
+    for(const [name,num] of [['heal',p.meds],['wall',walls],['grenade',p.frags]]){
       const el=document.querySelector('[data-action="'+name+'"] span')
       if(el.textContent!==String(num))el.textContent=num
     }
-  }else $('gear').innerText=p.owned.map(i=>(i===p.slot?'▶ ':'')+(i+1)+' '+guns[i].name).join('   ')+'\nR  Reload    H  Medkit ×'+p.meds+'     G  Wall ×'+walls
+  }else $('gear').innerText=p.owned.map(i=>(i===p.slot?'▶ ':'')+(i+1)+' '+guns[i].name).join('   ')+'\nR  Reload    H  Medkit ×'+p.meds+'     G  Wall ×'+walls+'    F Frag ×'+p.frags
   const remaining=Math.ceil(ZONE_SECONDS-time%ZONE_SECONDS)
-  $('zone').textContent=Math.hypot(p.x,p.z)>radius?'Outside zone':remaining<=10?'Shrinking '+remaining+'s':'Zone in '+(remaining-10)+'s'
+  $('zone').textContent=radius==null?'Zone off':Math.hypot(p.x,p.z)>radius?'Outside zone':remaining<=10?'Shrinking '+remaining+'s':'Zone in '+(remaining-10)+'s'
   $('prompt').textContent=!p.hp?'Eliminated • Waiting for results':mobile||document.pointerLockElement?'':'Click to capture mouse'
 }
 export function results(me,winner,rows){
   const p=rows.find(q=>q.username===me.username)
   $('title').textContent=winner===me.id?'BOOYAH!':'Placement #'+p.placement
-  $('score').textContent=p.kills+' kills  •  '+p.survival_seconds+'s survived  •  Winner: '+rows.find(q=>q.placement===1).username
+  $('score').textContent=p.kills+' kills  •  '+p.survival_seconds+'s survived'+(winner?'  •  Winner: '+rows.find(q=>q.placement===1).username:'  •  Solo match ended')
   $('saved').textContent='Saving…'
   $('result').hidden=false
 }
@@ -113,7 +114,7 @@ export function mobileLayout(input,inMatch){
   const keyOf=el=>desktop?el.id:el.dataset.action||'weapons'
   const storage=()=>desktop?'desktopHUD':innerWidth>=innerHeight?'wide':'tall'
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
-  let editing=false,drag=null,selected,portraitOK=false,wideRequested=false
+  let editing=false,drag=null,selected,portraitOK=false,wideRequested=true
   let key=storage(),draft={},drafts={}
   function deviceLayout(){
     try{return JSON.parse(localStorage.getItem('astra.hud.'+key+'.v1'))||{}}catch{return {}}
@@ -204,7 +205,7 @@ export function mobileLayout(input,inMatch){
     $('editTip').textContent=inMatch()?'Match is live':signedIn()?'Account HUD':'Device only'
     for(const el of $('slots').children)el.disabled=false
     if(desktop&&!inMatch()){
-      $('zone').textContent='Zone in 35s'
+      $('zone').textContent='Zone in 15s'
       $('rounds').textContent='AR  ·  30 / 90'
       $('counts').textContent='12 alive  ·  0 kills'
       $('hp').textContent='HP 100 / 100'
@@ -268,6 +269,7 @@ export function mobileLayout(input,inMatch){
   pad.addEventListener('lostpointercapture',e=>{if(drag?.id===e.pointerId)drag=null})
   window.addEventListener('resize',refresh)
   window.addEventListener('keydown',e=>{if(editing&&e.key==='Escape')close()})
+  refresh()
   return {refresh,landscape,close,unlock,blocked:()=>editing||!$('rotate').hidden}
 }
 

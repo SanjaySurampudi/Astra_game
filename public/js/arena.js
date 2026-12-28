@@ -223,7 +223,30 @@ export function arena(scene){
       }
     }
   }
-  function update(t,radius,player,range){
+  const shells=new Map(),flashes=[]
+  const sphere=new T.IcosahedronGeometry(1,1),orange=new T.MeshBasicMaterial({color:0xff6810})
+  function blast(point){
+    const m=new T.Mesh(sphere,new T.MeshBasicMaterial({color:0xffae50,transparent:true,depthWrite:false}))
+    m.position.copy(point);world.add(m);flashes.push(m)
+  }
+  function update(t,radius,player,range,grenades=[],dt=.016){
+    for(const g of grenades){
+      let m=shells.get(g.id)
+      if(!m){
+        m=new T.Mesh(sphere,orange);m.scale.setScalar(.16);m.position.copy(g)
+        shells.set(g.id,m);world.add(m)
+      }
+      m.position.lerp(g,1-Math.exp(-48*dt))
+    }
+    for(const [id,m] of shells)if(!grenades.some(g=>g.id===id)){world.remove(m);shells.delete(id)}
+    for(let i=flashes.length-1;i>=0;i--){
+      const m=flashes[i]
+      m.material.opacity-=dt*3
+      m.scale.setScalar(1+6*(1-m.material.opacity))
+      if(m.material.opacity<=0){world.remove(m);m.material.dispose();flashes.splice(i,1)}
+    }
+    dome.visible=ring.visible=radius!=null
+    radius??=1
     dome.scale.setScalar(Math.max(.01,radius))
     ring.scale.set(radius,.68,radius)
     ring.material.opacity=.64+.25*Math.sin(5*t)
@@ -234,9 +257,10 @@ export function arena(scene){
     })
   }
   function dispose(){
+    sphere.dispose();orange.dispose();for(const m of flashes)m.material.dispose()
     clearLand();masonry.dispose();bark.dispose();concrete.dispose();crown.dispose();foliage.map.dispose();foliage.dispose();blade.dispose();trunk.dispose();scene.remove(world)
     world.traverse(o=>{if(o.isInstancedMesh)o.dispose()})
     for(const res of [solid,cube,stone,pine,disc,ice,halo,...glow,dome.geometry,dome.material,ring.geometry,ring.material])res.dispose()
   }
-  return {sync,update,dispose}
+  return {sync,update,blast,dispose}
 }

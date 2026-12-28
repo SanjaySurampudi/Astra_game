@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { saveMatch,readRooms,persistRoom } from './db.js'
-import { attachments,capacity,optics,prices,rounds,HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
+import { clearLine,ZONE_SECONDS,attachments,capacity,optics,prices,rounds,HZ,SPEED,SPRINT,CROUCH,LIMIT,guns,zoneAt,terrain,drops,panels,eyePoint,hitDistances,blocked,ray } from '../public/js/config.js'
 
 const live=r=>r.players.filter(p=>p.hp>0)
 const clamp=(n,m=1)=>Number.isFinite(n)?Math.max(-m,Math.min(n,m)):0
@@ -13,17 +13,20 @@ function lobby(r){
 }
 function snapshot(r){
   const players=r.players.map(({input,userId,nextShot,vy,...state})=>state)
-  return {players,rules:r.rules,time:r.time,radius:zoneAt(r.time),walls:r.walls,loot:r.loot.map(l=>l.id)}
+  return {players,rules:r.rules,time:r.time,radius:r.rules.zone?zoneAt(r.time):null,grenades:r.grenades,walls:r.walls,loot:r.loot.map(l=>l.id)}
 }
 function finish(r){
   r.phase='saving'
-  const winner=live(r)[0]
-  winner.placement=1
-  winner.survival_seconds=Math.floor(r.time)
+  const survivors=live(r)
+  const winner=survivors.length===1?survivors[0]:null
+  if(winner){
+    winner.placement=1
+    winner.survival_seconds=Math.floor(r.time)
+  }
   const results=r.players.map(({userId,username,placement,kills,survival_seconds})=>
     ({userId,username,placement,kills,survival_seconds}))
-  r.channel.emit('end',{winner:winner.id,results,state:snapshot(r)})
-  saveMatch(r.code,results).then(()=>r.channel.emit('saved',true)).catch(err=>{
+  r.channel.emit('end',{winner:winner?.id,results,state:snapshot(r)})
+  saveMatch(r.code,results.filter(row=>row.userId!=null)).then(()=>r.channel.emit('saved',true)).catch(err=>{
     console.error('Match save failed',r.code,err.message)
     r.channel.emit('saved',false)
   }).finally(()=>{
@@ -41,8 +44,8 @@ function hurt(r,p,amount,killer,head=false,cause='zone'){
   p.survival_seconds=Math.floor(r.time)
   p.placement=live(r).length+1
   if(killer)killer.kills++
-  r.channel.emit('kill',{victim:p.username,killer:killer?.username,cause:killer?'gun':cause})
-  if(p.placement===2)finish(r)
+  r.channel.emit('kill',{victim:p.username,killer:killer?.username,cause:killer&&cause==='zone'?'gun':cause})
+  if(p.placement===2||(!p.bot&&r.players.some(q=>q.bot)))finish(r)
 }
 // Ammo totals include the loaded magazine. Unlimited reserve still requires a reload.
 function equip(p,i){
@@ -65,7 +68,7 @@ function fire(r,p){
   if(!r.rules.ammo)p.ammo[p.slot]--
   p.nextShot=r.time+g.interval/1000
   const origin=eyePoint(p)
-  const jitter=()=>g.spread*(p.mods[p.slot]&2?.7:1)*(p.aim?.55:1)*(Math.random()*2-1)
+  const jitter=()=>p.aim&&g.pellets===1?0:g.spread*(p.mods[p.slot]&2?.7:1)*(p.aim?.55:1)*(Math.random()*2-1)
   const ends=[]
   for(let i=0;i<g.pellets&&r.phase==='playing';i++){
     const a=p.yaw+jitter(), b=p.pitch+jitter()
@@ -96,7 +99,7 @@ function move(r,p){
   const u=p.input
   p.yaw=clamp(u.yaw,1e6)
   p.pitch=clamp(u.pitch,1.48)
-  const interrupt=u.fire||u.jump||u.wall||u.aim||Math.hypot(clamp(u.forward),clamp(u.right))>.05
+  const interrupt=u.frag||u.fire||u.jump||u.wall||u.aim||Math.hypot(clamp(u.forward),clamp(u.right))>.05
   if(interrupt)p.healing=0
   if(u.heal&&p.hp<100&&p.meds&&!p.y&&!interrupt&&!p.healing)p.healing=1
   u.heal=false
@@ -107,7 +110,7 @@ function move(r,p){
       r.channel.emit('healed',p.id)
     }
   }
-  p.aim=!!u.aim
+  p.aim=!!u.aim&&guns[p.slot].pellets===1
   const space=(x,z)=>!terrain.some(b=>overlap(x,z,b))&&!r.walls.some(w=>w.parts.some(b=>overlap(x,z,b)))
   const overlap=(x,z,b)=>b.y<1&&Math.hypot(Math.max(0,Math.abs(x-b.x)-b.w/2),Math.max(0,Math.abs(z-b.z)-b.d/2))<.95
   p.prone=!!u.prone&&!p.y&&space(p.x,p.z)
@@ -115,7 +118,7 @@ function move(r,p){
   p.crouch=!!u.crouch && !p.y&&!p.flat
   p.sprint=!p.healing && !!u.sprint && !p.aim && !p.crouch && !p.flat && !u.fire
   if(p.owned.includes(u.slot))equip(p,u.slot)
-  if(p.healing||u.wall){p.reload=0;u.reload=false}
+  if(p.healing||u.frag||u.wall){p.reload=0;u.reload=false}
   if(p.reload){
     const i=p.slot,g=guns[i]
     p.reload=Math.max(0,p.reload-1/(HZ*g.reload))
@@ -128,7 +131,7 @@ function move(r,p){
   if(u.jump&&!p.y&&!p.crouch&&!p.flat&&!p.pushOff)p.pushOff=1
   if(p.pushOff){
     if(p.crouch||p.flat||p.healing)p.pushOff=0
-    else if((p.pushOff-=.25)<=0){p.pushOff=0;p.vy=6}
+    else if((p.pushOff-=.25)<=0){p.pushOff=0;p.vy=6;p.takeoff=r.time}
   }
   u.jump=false
   p.vy-=17/HZ
@@ -149,6 +152,8 @@ function move(r,p){
   if(free(p.x,nz)&&(!p.flat||space(p.x,nz)))p.z=nz
   else p.vz=0
   p.moving=Math.hypot(p.vx,p.vz)>.1
+  if(u.frag)throwFrag(r,p)
+  u.frag=false
   if(u.wall&&(p.gloo||r.rules.walls)&&r.time>=(p.wallReady||0)){
     const parts=panels(p.x,p.z,p.yaw)
     if(!live(r).some(q=>blocked(q.x,q.z,q.y,parts)||q.flat&&parts.some(b=>overlap(q.x,q.z,b))) &&
@@ -177,14 +182,108 @@ function move(r,p){
     break
   }
 }
+// Solo opponents share the movement, cover, damage and reload simulation.
+function think(r,p){
+  if(r.frame%6!==1)return
+  const eye=eyePoint(p)
+  let target,range=Infinity,closest,near=Infinity
+  for(const q of r.players){
+    if(q===p||!q.hp)continue
+    const d=distance(p,q)
+    if(d<near){near=d;closest=q}
+    if(d<range&&d<83&&clearLine(eye,eyePoint(q),r.walls)){target=q;range=d}
+  }
+  const retreat=r.rules.zone&&Math.hypot(p.x,p.z)>Math.max(3,zoneAt(r.time)-12)
+  const goal=retreat?{x:0,z:0}:target||closest||{x:0,z:0}
+  const u={yaw:Math.atan2(goal.x-p.x,p.z-goal.z),forward:1,sprint:true}
+  if(target&&!retreat){
+    const t=eyePoint(target)
+    const err=Math.min(.064,1.25/Math.max(1,range))
+    u.yaw+=(Math.random()-.5)*err*2
+    u.pitch=Math.atan2(t.y-eye.y-.23,range)+(Math.random()-.5)*err
+    u.aim=range<48
+    u.forward=range>22?1:range<7?-.6:0
+    u.right=Math.sin(r.time*1.6+p.bot)*.8
+    u.fire=range<55&&r.time>4&&Math.random()<.31
+    u.sprint=false
+    if(range>18&&guns[p.slot].pellets>1)u.slot=0
+  }else{
+    if(p.input.forward&&Math.hypot(p.vx,p.vz)<.7&&r.time>.75){
+      p.detour=r.time+1.1
+      p.side=Math.random()>.5?1:-1
+    }
+    if(p.detour>r.time){u.yaw+=p.side*1.53;u.jump=!p.y}
+  }
+  if(!p.loaded[p.slot])u.reload=true
+  p.input=u
+}
+
+function throwFrag(r,p){
+  if(!p.frags||r.time<(p.wallReady||0))return
+  const eye=eyePoint(p),speed=19*Math.cos(p.pitch)
+  p.frags--;p.wallReady=r.time+.5;p.lastThrow=r.time
+  r.grenades.push({...eye,id:++r.serial,owner:p.id,until:r.time+1.85,
+    vx:speed*Math.sin(p.yaw),vz:-speed*Math.cos(p.yaw),vy:6+14*Math.sin(p.pitch)})
+}
+function grenades(r){
+  for(let i=r.grenades.length-1;i>=0;i--){
+    const g=r.grenades[i]
+    const next={x:g.x+g.vx/HZ,z:g.z+g.vz/HZ,y:g.y+g.vy/HZ}
+    if(!clearLine(g,next,r.walls)){
+      g.vx*=-.23;g.vz*=-.23;g.vy=-1
+    }else{
+      Object.assign(g,next)
+      g.vy-=18/HZ
+      if(g.y<.12){g.y=.12;g.vy=Math.abs(g.vy)*.22;g.vx*=.48;g.vz*=.48}
+    }
+    if(r.time<g.until)continue
+    r.grenades.splice(i,1)
+    r.channel.emit('blast',{x:g.x,y:g.y,z:g.z})
+    const owner=r.players.find(q=>q.id===g.owner)
+    for(const q of live(r)){
+      const to=eyePoint(q),d=Math.hypot(g.x-q.x,g.y-to.y,g.z-q.z)
+      if(d<8&&clearLine(g,to,r.walls))hurt(r,q,Math.ceil(135*(1-d/8)),owner===q?null:owner,false,'grenade')
+      if(r.phase!=='playing')return
+    }
+  }
+}
+
+// Use reliable updates for inventory, loot and cover. Motion packets may
+// be dropped under congestion without losing purchases or wall changes.
+function broadcast(r){
+  const equipment=[],players=[]
+  for(const p of r.players){
+    const {id,x,y,z,yaw,pitch,vx,vz,hp,slot,flat,crouch,prone,sprint,moving,aim,healing,reload,
+      pushOff,takeoff,lastThrow,lastHit,lastPickup,kills}=p
+    players.push({id,x,y,z,yaw,pitch,vx,vz,hp,slot,flat,crouch,prone,sprint,moving,aim,healing,reload,
+      pushOff,takeoff,lastThrow,lastHit,lastPickup,kills})
+    const {owned,credits,mods,sights,parts,unlocks,ammo,loaded,meds,gloo,frags}=p
+    const gear={id,owned,credits,mods,sights,parts,unlocks,ammo,loaded,meds,gloo,frags}
+    const signature=JSON.stringify(gear)
+    if(r.gear.get(id)!==signature){equipment.push(gear);r.gear.set(id,signature)}
+  }
+  const stamp=r.walls.map(w=>w.id+'-'+w.hp).join(',')+'/'+r.loot.length
+  if(stamp!==r.stamp||equipment.length){
+    const change={equipment}
+    if(stamp!==r.stamp){change.walls=r.walls;change.loot=r.loot.map(l=>l.id);r.stamp=stamp}
+    r.channel.emit('world',change)
+  }
+  r.channel.volatile.emit('state',{players,time:r.time,radius:r.rules.zone?zoneAt(r.time):null,
+    grenades:r.grenades.map(({id,x,y,z})=>({id,x,y,z}))})
+}
+
 function tick(r){
   r.time=++r.frame/HZ
-  for(const p of live(r))move(r,p)
+  for(const p of live(r)){
+    if(p.bot)think(r,p)
+    move(r,p)
+  }
+  grenades(r)
   for(const p of live(r)){
     if(r.phase!=='playing')return
     if(!p.hp)continue
-    if(r.frame%HZ===0 && (zoneAt(r.time)===0||Math.hypot(p.x,p.z)>zoneAt(r.time)))
-      hurt(r,p,5+Math.floor(r.time/45)*3)
+    if(r.rules.zone&&r.frame%HZ===0 && (zoneAt(r.time)===0||Math.hypot(p.x,p.z)>zoneAt(r.time)))
+      hurt(r,p,5+Math.floor(r.time/ZONE_SECONDS)*3)
     if(p.hp&&p.input.fire&&r.phase==='playing')fire(r,p)
     // A trigger and reload may arrive together. Spend the shot before
     // checking whether the magazine needs refilling.
@@ -192,12 +291,12 @@ function tick(r){
     p.input.reload=false
     p.input.trigger=false
   }
-  if(r.phase==='playing')r.channel.volatile.emit('state',snapshot(r))
+  if(r.phase==='playing')broadcast(r)
 }
 export async function manageRooms(io){
   const rooms=new Map()
   function make(code,members=[],banned=[],rules={}){
-    const room={code,members,banned,rules:{ammo:true,walls:false,shop:true,...rules},phase:'waiting',players:[],channel:io.to(code)}
+    const room={code,members,banned,rules:{zone:true,ammo:true,walls:false,shop:true,...rules},phase:'waiting',players:[],channel:io.to(code)}
     rooms.set(code,room)
     for(const m of members)memberships.set(m.userId,room)
     return room
@@ -260,8 +359,8 @@ export async function manageRooms(io){
     command('rules',async rules=>{
       const r=current()
       if(!r||r.phase!=='waiting'||r.members[0].socket!==socket)return
-      if(!['walls','ammo','shop'].every(k=>typeof rules?.[k]==='boolean'))return
-      const next={walls:rules.walls,ammo:rules.ammo,shop:rules.shop}
+      if(!['walls','ammo','shop','zone'].every(k=>typeof rules?.[k]==='boolean'))return
+      const next={zone:rules.zone,walls:rules.walls,ammo:rules.ammo,shop:rules.shop}
       await persistRoom(r.code,r.members,r.banned,next)
       r.rules=next
       lobby(r)
@@ -272,6 +371,7 @@ export async function manageRooms(io){
       const p=r.players.find(q=>q.userId===userId)
       if(!p?.hp)return
       const slot=p.slot
+      if(guns[slot].pellets>1)return fail('Shotguns use hip fire')
       for(let step=1;step<optics.length;step++){
         const id=(p.sights[slot]+step)%optics.length
         if(id===guns[slot].stock||p.unlocks.includes(id)){
@@ -312,6 +412,7 @@ export async function manageRooms(io){
       const id=data?.id
       if(!p?.hp||!Number.isInteger(id)||!optics[id])return
       if(data.slot!==p.slot)return fail('Weapon changed. Reopen the armory.')
+      if(guns[p.slot].pellets>1)return fail("Shotguns do not accept optics")
       const included=id===guns[p.slot].stock||p.unlocks.includes(id)
       if(!included){
         if(p.credits<optics[id].price)return fail('Insufficient credits')
@@ -341,11 +442,13 @@ export async function manageRooms(io){
       const r=current()
       if(!r||r.phase!=='waiting'||r.members[0].socket!==socket)return
       const online=r.members.filter(m=>m.socket?.connected)
-      if(online.length<2)return fail('Waiting for another player')
-      Object.assign(r,{phase:'playing',time:0,frame:0,serial:0,walls:[],loot:[...drops]})
-      r.players=online.map(({id,userId,username},i)=>{
+      if(online.length===1){
+        for(let i=1;i<=3;i++)online.push({id:'bot-'+i,username:'CPU · '+['Kite','Flint','Echo'][i-1],bot:i})
+      }
+      Object.assign(r,{phase:'playing',time:0,frame:0,serial:0,gear:new Map(),stamp:null,grenades:[],walls:[],loot:[...drops]})
+      r.players=online.map(({id,userId,username,bot},i)=>{
         const a=2*Math.PI*i/online.length,yaw=-a
-        return {id,userId,username,x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
+        return {id,userId,username,bot,frags:2,x:88*Math.sin(a),z:88*Math.cos(a),y:0,vy:0,yaw,pitch:0,
           input:{yaw},vx:0,vz:0,flat:0,hp:100,kills:0,slot:0,owned:[0],mods:guns.map(()=>0),parts:0,unlocks:[0],sights:guns.map(g=>g.stock||0),credits:1500,ammo:rounds.map((n,i)=>i?0:n),loaded:guns.map(g=>g.mag),reload:0,meds:1,gloo:2,healing:0,nextShot:0}
       })
       lobby(r)
@@ -356,8 +459,9 @@ export async function manageRooms(io){
       if(r?.phase!=='playing'||!u||typeof u!=='object')return
       const player=r.players.find(p=>p.userId===userId)
       if(!player?.hp)return
-      for(const key of ['jump','heal','wall','trigger','reload'])u[key]=!!(u[key]||player.input[key])
+      for(const key of ['jump','heal','wall','frag','trigger','reload'])u[key]=!!(u[key]||player.input[key])
       if(u.trigger)u.fire=true
+      if(u.frag||u.wall){u.fire=false;u.trigger=false}
       if(u.slot===undefined)u.slot=player.input.slot
       player.input=u
     })

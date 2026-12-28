@@ -236,3 +236,5 @@ body.editing:not(.mobile) #hud>.chosen{outline:2px solid #ffac48;z-index:3}
 body.editing:not(.mobile) #map{background:radial-gradient(circle,#435547 60%,#18344b 61%)}
 #market button[data-mod]{border-color:#87ada7}
 #market button[data-mod].mounted{border-color:#5cdfac}
+[data-action="grenade"]{right:0;bottom:calc(2 * var(--b) + 22px)}
+#touch [data-action="scope"]:disabled{opacity:.4}
