@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js'
-import { model,part } from './weapons.js'
+import { model,part,surfaces as textures } from './weapons.js'
 import { guns,optics,terrain,ray,eyePoint,hitDistances } from './config.js'
 
 const trim=0xd27c35
@@ -135,6 +135,49 @@ function performanceLayer(bones,grip){
   return {update,support,fire(){fireAge=0}}
 }
 
+// Constrain the blended pose in player space, including captured rifle stances.
+// Preserve leg orientation so levelling the belt doesn't move planted boots.
+function posture(bones){
+  const trunk=channels.slice(0,5).map(([name])=>bones.find(b=>b.name===name))
+  const thighs=bones.filter(b=>b.name.endsWith('Thigh'))
+  const source=new Q(),parent=new Q(),local=new Q(),delta=new Q()
+  const angles=new T.Euler(0,0,0,'YXZ')
+  const twist=[.28,.21,.17,.085,.045]
+  const pitchScale=[0,.5,1,.55]
+  const stance=[-1,1].map(side=>{
+    const thigh=new Q().setFromEuler(new T.Euler(.12+side*.055,0,side*.135))
+    const shin=new Q().setFromEuler(new T.Euler(-.24,0,0))
+    const foot=thigh.clone().multiply(shin).invert().multiply(new Q().setFromEuler(new T.Euler(0,-side*.12,0)))
+    const leg=side<0?'L':'R'
+    return ['Thigh','Shin','Foot'].map((name,j)=>[bones.find(b=>b.name===leg+name),[thigh,shin,foot][j]])
+  })
+  return (low,fall,duck,run,drive,treat,air)=>{
+    const weight=1-T.MathUtils.smoothstep(Math.max(low,fall),0,.65)
+    if(!weight)return
+    const pitch=-.055*run-.095*drive-.19*duck-.14*treat
+    source.identity();parent.identity()
+    for(let i=0;i<trunk.length;i++){
+      const bone=trunk[i]
+      source.multiply(bone.quaternion)
+      angles.setFromQuaternion(source,'YXZ')
+      angles.y=T.MathUtils.clamp(angles.y,-twist[i],twist[i])*(i===0?run:1)
+      if(i<4)angles.x=pitch*pitchScale[i]
+      else angles.x=T.MathUtils.clamp(angles.x,-.45,.45)
+      angles.z=0
+      local.copy(parent).invert().multiply(delta.setFromEuler(angles))
+      bone.quaternion.slerp(local,weight)
+      parent.multiply(bone.quaternion)
+      if(!i){
+        delta.copy(parent).invert().multiply(source)
+        for(const thigh of thighs)thigh.quaternion.premultiply(delta)
+        bone.position.x*=1-weight
+      }
+    }
+    const planted=weight*(1-run)*(1-air)*(1-duck)
+    if(planted>0)for(const leg of stance)for(const [bone,rotation] of leg)bone.quaternion.slerp(rotation,planted)
+  }
+}
+
 let human
 const srcBone=(scene,name)=>scene.getObjectByName('mixamorig'+name)
 function prepare({scene,animations}){
@@ -184,7 +227,7 @@ function prepare({scene,animations}){
     if(!o.isSkinnedMesh)return
     o.material.metalness=0
     o.material.roughness=.78
-    o.material.normalScale?.setScalar(.76)
+    o.material.normalScale?.setScalar(1.03)
     o.material.map.anisotropy=2
     if(o.name.includes('visor')){
       o.material.color.set(0x94bacc)
@@ -197,19 +240,35 @@ function prepare({scene,animations}){
     if(!materials.has(key)){
       const mat=fast?new T.MeshLambertMaterial({map:source.map}):source.clone()
       mat.color.copy(source.color)
-      if(source.name.includes('Body'))mat.color.multiply(new T.Color([0xbacebd,0xffe1be,0x97b6d5,0xd5d2ce][style]))
+      if(source.name.includes('Body')){
+        mat.color.set([0xb5c4c2,0xc5bbaa,0xaebdcc,0xc5c8c6][style])
+        // Desaturate the bright ochre plates and retain the original seams
+        // and scuffs. Reuse the equipment fabric for close-up surface detail.
+        mat.onBeforeCompile=shader=>{
+          shader.uniforms.weave={value:textures[3]}
+          shader.fragmentShader='uniform sampler2D weave;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+            #include <map_fragment>
+            float luma=dot(diffuseColor.rgb,vec3(.299,.587,.114));
+            vec3 cloth=mix(vec3(.69,.83,.87)*luma,diffuseColor.rgb,.32);
+            float grain=texture2D(weave,vMapUv*7.0).g;
+            diffuseColor.rgb=cloth*(.87+.62*grain);
+          `)
+        }
+      }
       materials.set(key,mat)
     }
     return materials.get(key)
   }
   return {scene,clips,joints,parents,finish}
 }
-export const humanReady=new GLTFLoader().loadAsync(sourceURL).then(data=>{
+const loader=new GLTFLoader()
+export const humanReady=loader.loadAsync(sourceURL)
+.catch(()=>loader.loadAsync('https://threejs.org/examples/models/gltf/Soldier.glb')).then(data=>{
   human=prepare(data)
   return true
 }).catch(err=>{console.warn('Using local soldier rig',err.message);return false})
 
-function outfit(root,bones,style,grip,limbs,performance){
+function outfit(root,bones,style,grip,limbs,performance,straighten){
   const {scene,clips,joints,parents}=human
   const body=cloneRig(scene)
   const bound=new Set(),surfaces=[]
@@ -230,8 +289,8 @@ function outfit(root,bones,style,grip,limbs,performance){
   })
   // One batched accessory, parented to the animated thorax. The harness,
   // radio, pull tabs and compression webbing share one cached geometry.
-  const nylon=[0x484c33,0x72583d,0x38404b,0x4a4942][style]
-  const strap=0x252723,canvas=0x68644e,buckle=0x989477
+  const nylon=[0x383f40,0x524a3d,0x303d48,0x414543][style]
+  const strap=0x222627,canvas=0x535951,buckle=0x84877f
   const pack=part(links[2].driver,'patrol'+style,[
     [nylon,.301,.374,.17,0,-.035,.222],
     [strap,.239,.33,.078,0,-.037,.275],
@@ -251,6 +310,8 @@ function outfit(root,bones,style,grip,limbs,performance){
       [strap,.033,.112,.043,.128*d,-.06,.301]
     ])
   ])
+  pack.scale.set(.88,.83,.84)
+  pack.position.y=-.025
   // Loop playback is independent of the network tick.
   const idle=clips.Idle
   const hip=links[0],a=new Q(),b=new Q(),motion=new Q(),center=new V(),offset=new V()
@@ -287,9 +348,11 @@ function outfit(root,bones,style,grip,limbs,performance){
     sample(idle,rest,-1,offset).lerp(center,moving)
     const pos=hip.driver.position
     pos.y=T.MathUtils.lerp(pos.y+.102*(1-low)*(1-fall),offset.y,base)
-    pos.x=T.MathUtils.lerp(pos.x,offset.x,base)
-    pos.z+=offset.z*base
+    // Match the longer standing leg to the boot sole, fading into gait.
+    pos.y=T.MathUtils.lerp(pos.y,1.038,(1-moving)*(1-duck)*(1-fall)*(1-low)*(1-air))
+    pos.z+=offset.z*base*.2
     const poseWeight=performance.update(p,dt,time,speed,forward,duck,low,fall,load,treat,toss)
+    straighten(low,fall,duck,moving,drive,treat,air)
     // Cancel torso twist at the weapon. The captured elbow remains the
     // bend guide while the hands reach the actual weapon-specific grips.
     steady=T.MathUtils.damp(steady,p.aim&&!p.reload&&!treat?1:0,19,dt)
@@ -543,6 +606,7 @@ export function soldier(scene,style=0){
   root.add(shade)
   const grip=joint(chest), weapons=[]
   const performance=performanceLayer(bones,grip)
+  const straighten=posture(bones)
   const flash=new T.Mesh(flashGeometry,flashPaint)
   grip.add(flash)
   let flashTime=0
@@ -622,15 +686,15 @@ export function soldier(scene,style=0){
     const dip=.11*land+.105*launch+.045*reach
     const bob=-.034*run+.032*(.52+.48*rush)*Math.cos((stride-.32)*2*tau)*run
     hips.position.y=T.MathUtils.lerp(.915-.485*duck-dip+bob,.213,low)+breath-fall*(.72-.485*duck)*upright
-    hips.position.x=.022*swing+.033*phase*low
+    hips.position.x=.033*phase*low
     hips.position.z=.095*duck+.053*land
-    hips.rotation.set(-low*1.41,heading*upright+(.075+.064*rush)*swing,fall*1.54-.045*lean-.03*swing,'YXZ')
+    hips.rotation.set(-low*1.41,heading*upright+(.075+.064*rush)*swing,fall*1.54,'YXZ')
     inverseHip.copy(hips.quaternion).invert()
     shade.scale.y=.69+low*1.3
     const bend=-(.125*run+.215*rush+.18*treat+.24*reach+.21*launch)*upright-.16*duck-.15*land
-    spine.rotation.set(.48*bend+.044*low,-.5*heading-.09*swing,-.055*lean+.025*turn)
+    spine.rotation.set(.48*bend+.044*low,-.5*heading-.09*swing,0)
     ribs.rotation.set(.52*bend+.11*hit,-.5*heading-(.09+.105*rush)*swing*(1-ads)+.21*toss+.12*treat,
-      .12*hit+.036*rush*swing+.093*low*phase)
+      .093*low*phase)
     neck.rotation.set(.42*low-.3*bend,.19*swing-.04*turn,0)
     head.rotation.y=-.55*ribs.rotation.y-.2*treat-.2*heading
     head.rotation.x=-.53*treat-.24*reach+p.pitch*.56+low*.82-bend*.37
@@ -719,14 +783,17 @@ export function soldier(scene,style=0){
       palm.rotateX(.24-.9*low)
     }
     if(human&&!detailed){
-      detailed=outfit(root,bones,style%4,grip,limbs,performance)
+      detailed=outfit(root,bones,style%4,grip,limbs,performance,straighten)
       skin?.removeFromParent()
       skeleton?.dispose()
       skeleton=null
     }
     detailed?.detail(fast,distant)
     if(detailed)detailed.animate(p,dt,speed,forward,lean,duck,air,low,fall,land,load,drive,treat,handle,time,toss,mag)
-    else performance.update(p,dt,time,speed,forward,duck,low,fall,load,treat,toss)
+    else{
+      performance.update(p,dt,time,speed,forward,duck,low,fall,load,treat,toss)
+      straighten(low,fall,duck,run,drive,treat,air)
+    }
     lastY=p.y
   }
   return {root,update,shoot(i,mods){performance.fire();kick=guns[i].kick*(mods&2?.7:1);flashTime=mods&1?0:.052},dispose(){scene.remove(root);skeleton?.dispose();detailed?.dispose();shade.geometry.dispose();shade.material.dispose()}}

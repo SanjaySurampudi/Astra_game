@@ -48,7 +48,7 @@ export function part(parent,key,blocks,x=0,y=0,z=0){
     })
     cache.set(key,mergeGeometries(pieces))
   }
-  const mesh=new T.Mesh(cache.get(key),['vest','thigh','shin','upper','lower','helmet'].includes(key)?fabric:paint)
+  const mesh=new T.Mesh(cache.get(key),key.startsWith('patrol')||['vest','thigh','shin','upper','lower','helmet'].includes(key)?fabric:paint)
   mesh.position.set(x,y,z)
   parent.add(mesh)
   return mesh
