@@ -249,17 +249,27 @@ function grenades(r){
 
 // Use reliable updates for inventory, loot and cover. Motion packets may
 // be dropped under congestion without losing purchases or wall changes.
+const round3=n=>Math.round(n*1000)/1000
+const round2=n=>Math.round(n*100)/100
+function gearStamp(p){
+  return p.slot+'|'+p.credits+'|'+p.meds+'|'+p.gloo+'|'+p.frags+'|'+p.parts+'|'+
+    p.owned.join('.')+'|'+p.mods.join('.')+'|'+p.sights.join('.')+'|'+
+    p.unlocks.join('.')+'|'+p.ammo.join('.')+'|'+p.loaded.join('.')
+}
 function broadcast(r){
   const equipment=[],players=[]
   for(const p of r.players){
     const {id,x,y,z,yaw,pitch,vx,vz,hp,slot,flat,crouch,prone,sprint,moving,aim,healing,reload,
       ack,pushOff,takeoff,lastThrow,lastHit,lastPickup,kills}=p
-    players.push({id,x,y,z,yaw,pitch,vx,vz,hp,slot,flat,crouch,prone,sprint,moving,aim,healing,reload,
-      ack,pushOff,takeoff,lastThrow,lastHit,lastPickup,kills})
-    const {owned,credits,mods,sights,parts,unlocks,ammo,loaded,meds,gloo,frags}=p
-    const gear={id,owned,credits,mods,sights,parts,unlocks,ammo,loaded,meds,gloo,frags}
-    const signature=JSON.stringify(gear)
-    if(r.gear.get(id)!==signature){equipment.push(gear);r.gear.set(id,signature)}
+    players.push({id,x:round3(x),y:round3(y),z:round3(z),yaw:round3(yaw),pitch:round3(pitch),
+      vx:round2(vx),vz:round2(vz),hp,slot,flat:round2(flat),crouch,prone,sprint,moving,aim,
+      healing:round2(healing),reload:round2(reload),ack,pushOff,takeoff,lastThrow,lastHit,lastPickup,kills})
+    const signature=gearStamp(p)
+    if(r.gear.get(id)!==signature){
+      const {owned,credits,mods,sights,parts,unlocks,ammo,loaded,meds,gloo,frags}=p
+      equipment.push({id,owned,credits,mods,sights,parts,unlocks,ammo,loaded,meds,gloo,frags})
+      r.gear.set(id,signature)
+    }
   }
   const stamp=r.walls.map(w=>w.id+'-'+w.hp).join(',')+'/'+r.loot.length
   if(stamp!==r.stamp||equipment.length){
@@ -267,8 +277,8 @@ function broadcast(r){
     if(stamp!==r.stamp){change.walls=r.walls;change.loot=r.loot.map(l=>l.id);r.stamp=stamp}
     r.channel.emit('world',change)
   }
-  r.channel.volatile.emit('state',{players,time:r.time,radius:r.rules.zone?zoneAt(r.time):null,
-    grenades:r.grenades.map(({id,x,y,z})=>({id,x,y,z}))})
+  r.channel.volatile.emit('state',{players,time:round2(r.time),radius:r.rules.zone?round2(zoneAt(r.time)):null,
+    grenades:r.grenades.map(({id,x,y,z})=>({id,x:round2(x),y:round2(y),z:round2(z)}))})
 }
 
 function tick(r){

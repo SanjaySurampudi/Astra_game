@@ -3,16 +3,17 @@ import {terrain,drops} from './config.js'
 import {model,colors,surfaces,imageSource} from './weapons.js'
 
 // Bake soil, worn paths and tree shadows once. No shadow maps or full-screen effects.
-function landscape(world){
+function landscape(world,light=false){
   const ground=document.createElement('canvas')
-  const size=ground.width=ground.height=1536
+  const size=ground.width=ground.height=light?768:1024
   const ctx=ground.getContext('2d')
   let seed=618
   const rand=()=>((seed=seed*16807%2147483647)/2147483647)
   ctx.fillStyle='#737049'
   ctx.fillRect(0,0,size,size)
-  for(let i=0;i<8500;i++){
-    const x=rand()*size,y=rand()*size,r=rand()*56+4
+  const patches=light?1400:2600
+  for(let i=0;i<patches;i++){
+    const x=rand()*size,y=rand()*size,r=(rand()*56+4)*(size/1536)
     const g=ctx.createRadialGradient(x,y,0,x,y,r)
     g.addColorStop(0,['#4a502b8c','#a0845999','#353b2699','#92955299'][i%4])
     g.addColorStop(1,'#77754300')
@@ -22,7 +23,7 @@ function landscape(world){
   ctx.translate(size/2,size/2);ctx.scale(size/204,size/204)
   for(let i=0;i<6;i++){
     ctx.rotate(Math.PI/6)
-    for(let j=0;j<2000;j++){
+    for(let j=0;j<650;j++){
       ctx.fillStyle=j%2?'#a48b6825':'#b89e7222'
       ctx.fillRect(rand()*4-2.4,rand()*130-65,.2+rand(),rand()*3)
     }
@@ -42,16 +43,26 @@ function landscape(world){
     }
   }
   ctx.restore()
-  const pixels=ctx.getImageData(0,0,size,size)
-  for(let i=0;i<pixels.data.length;i+=4){
-    const grain=(rand()-.5)*42
-    for(let j=0;j<3;j++)pixels.data[i+j]+=grain
+  // Fast noise grain: stamp a tiny pre-built pattern instead of looping millions of pixels.
+  const tile=document.createElement('canvas')
+  tile.width=tile.height=64
+  const tctx=tile.getContext('2d')
+  const img=tctx.createImageData(64,64)
+  for(let i=0;i<img.data.length;i+=4){
+    const v=(rand()-.5)*42
+    const tone=v>0?255:0
+    img.data[i]=img.data[i+1]=img.data[i+2]=tone
+    img.data[i+3]=Math.min(255,Math.abs(v)*1.1)
   }
-  ctx.putImageData(pixels,0,0)
+  tctx.putImageData(img,0,0)
+  ctx.globalAlpha=.45
+  ctx.fillStyle=ctx.createPattern(tile,'repeat')
+  ctx.fillRect(0,0,size,size)
+  ctx.globalAlpha=1
   const texture=new T.CanvasTexture(ground)
   texture.colorSpace=T.SRGBColorSpace
-  texture.anisotropy=4
-  const floor=new T.Mesh(new T.CircleGeometry(102,96),new T.MeshLambertMaterial({map:texture}))
+  texture.anisotropy=light?1:2
+  const floor=new T.Mesh(new T.CircleGeometry(102,64),new T.MeshLambertMaterial({map:texture}))
   floor.rotation.x=-Math.PI/2
   world.add(floor)
   const detail=surfaces[0]
@@ -74,7 +85,7 @@ function landscape(world){
   world.add(dome)
   return ()=>{for(const mesh of [floor,dome]){mesh.geometry.dispose();mesh.material.map.dispose();mesh.material.dispose()}}
 }
-export function arena(scene){
+export function arena(scene,light=false){
   scene.background=new T.Color(0x91d6fa)
   scene.fog=new T.FogExp2(0xd1bca4,.010)
   const world=new T.Group()
@@ -116,16 +127,17 @@ export function arena(scene){
   }
   put(disc,0x365663,0,-1.22,0,950,1,950)
   put(disc,0xb99f73,0,-.61,0,218,1,218)
-  const clearLand=landscape(world)
+  const clearLand=landscape(world,light)
   for(let i=0;i<15;i++){
     const a=i*2.4,r=190+i%6*11
     put(stone,0x475864,r*Math.cos(a),-15,r*Math.sin(a),90,40+i%7*7,72,a)
   }
   const blade=new T.ConeGeometry(.5,1,3)
-  for(let i=0;i<2600;i++){
+  const grassClusters=light?300:650
+  for(let i=0;i<grassClusters;i++){
     const a=i*2.4,r=9+(i*47.17%90),x=r*Math.cos(a),z=r*Math.sin(a)
     if(r<64&&Math.abs(Math.sin(a*6))*r<14)continue
-    for(let j=0;j<5;j++)put(blade,[0x52552f,0x797440,0x949053][i%3],x+.18*Math.sin(j*8),.11,z+.21*Math.cos(j*8),.065,.26+j*.055,.09,a+j)
+    for(let j=0;j<2;j++)put(blade,[0x52552f,0x797440,0x949053][i%3],x+.18*Math.sin(j*8),.11,z+.21*Math.cos(j*8),.07,.28+j*.06,.1,a+j)
   }
   const navy=0x343837,gold=0xc67c35
   const palette={house:0xe6dfca,roof:0x42473e,crate:0x795f42,tree:0x978469,rock:0x706f67,post:navy,tower:gold}
@@ -176,9 +188,9 @@ export function arena(scene){
     items.forEach(([matrix,color],i)=>{batch.setMatrixAt(i,matrix);batch.setColorAt(i,color)})
     world.add(batch)
   }
-  const dome=new T.Mesh(new T.SphereGeometry(1,72,20,0,Math.PI*2,0,Math.PI/2),
+  const dome=new T.Mesh(new T.SphereGeometry(1,36,12,0,Math.PI*2,0,Math.PI/2),
     new T.MeshBasicMaterial({color:0x38baff,transparent:true,opacity:.065,side:T.DoubleSide,depthWrite:false}))
-  const ring=new T.Mesh(new T.CylinderGeometry(1,1,1,96,1,true),
+  const ring=new T.Mesh(new T.CylinderGeometry(1,1,1,48,1,true),
     new T.MeshBasicMaterial({color:0x85ffff,side:T.DoubleSide,transparent:true,depthWrite:false}))
   ring.position.y=.32
   world.add(dome,ring)
@@ -218,7 +230,8 @@ export function arena(scene){
       const mesh=shields.get(id)
       if(mesh.userData.hp!==hp){
         mesh.userData.hp=hp
-        for(let i=0;i<parts.length;i++)mesh.setColorAt(i,new T.Color().setScalar(.25+.75*hp/300))
+        const shade=new T.Color().setScalar(.25+.75*hp/300)
+        for(let i=0;i<parts.length;i++)mesh.setColorAt(i,shade)
         mesh.instanceColor.needsUpdate=true
       }
     }

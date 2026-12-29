@@ -32,10 +32,10 @@ function measure(now){
   const fps=Math.round(1000*frames/(now-sample))
   $('fps').textContent=fps+' FPS'
   frames=0;sample=now
-  slow=fps<49?slow+1:0
-  fast=fps>=58?fast+1:0
-  if(slow>=2&&scale>.64||fast>=7&&scale<1){
-    scale=Math.max(.64,Math.min(1,scale+(slow?-.09:.09)))
+  slow=fps<48?slow+1:0
+  fast=fps>=57?fast+1:0
+  if(slow>=1&&scale>.55||fast>=6&&scale<1){
+    scale=Math.max(.55,Math.min(1,scale+(slow?-.11:.08)))
     slow=fast=0
     resize()
   }
@@ -244,7 +244,7 @@ const handlers={
     $('home').hidden=true
     $('hud').hidden=false
     applyVideo();$('fps').textContent='… FPS'
-    map=arena(scene);effects=tracers(scene)
+    map=arena(scene,quality===presets.smooth);effects=tracers(scene)
     for(const [i,p] of s.players.entries())units.set(p.id,{unit:soldier(scene,i),pose:{...p,resetCamera:true}})
     sync(s);input.reset(me.yaw)
     layout.refresh()
@@ -592,7 +592,7 @@ function frame(now){
     // Keep nearby animations at display rate. Distant rigs update at 15 or 24 Hz.
     const distance2=(p.x-me.x)**2+(p.z-me.z)**2
     actor.elapsed=(actor.elapsed||0)+dt
-    if(distance2>900&&actor.elapsed<(distance2>3600?1/15:1/24))continue
+    if(distance2>400&&actor.elapsed<(distance2>1600?1/15:1/24))continue
     const elapsed=actor.elapsed
     actor.elapsed=0
     const {x,y,z,yaw,flat}=pose
